@@ -300,7 +300,13 @@ export const useLabelExportStore = defineStore('labelExportStore', {
         const nomorOk = ''; // Sesuai permintaan: kosongkan Nomor OK saat tarik data
 
         const calculatedNetto = calculateExportNetto(thickness, width, length, jenis);
-        const calculatedCore = calculateExportCore(width, matched.diameterCore || (parseFloat(matched.paperCore) < 4.5 && parseFloat(matched.paperCore) > 0 ? 3 : 6));
+        
+        // Standar label ekspor Trivesta selalu menggunakan Core diameter 3"
+        // Jika data sumber di label biasa sudah berdiameter 3", pertahankan bobotnya.
+        // Jika berasal dari core 6" (atau belum spesifik 3"), hitung otomatis untuk diameter 3".
+        const calculatedCore = (Number(matched.diameterCore) === 3 && matched.paperCore)
+          ? String(matched.paperCore)
+          : calculateExportCore(width, 3);
 
         return {
           sourceId: matched.id,
@@ -316,7 +322,7 @@ export const useLabelExportStore = defineStore('labelExportStore', {
           length,
           treatment,
           netto: matched.netto || calculatedNetto,
-          core: matched.paperCore || calculatedCore,
+          core: calculatedCore,
           diameterCore: 3, // Standar ekspor Trivesta
           join: joinMeter || '0',
           spk: matched.spk || ''
