@@ -29,6 +29,11 @@ export function formatLotVisual(lotStr, supplier = '') {
 
   const isSupplierInhouse = String(supplier || '').trim().toUpperCase() === 'INHOUSE';
 
+  // Khusus No Lot Mesin BLOWN: BF1-DDMMYY-GRUPSHIFT(-TURUNAN) -> pertahankan tanda hubung '-'
+  if (/^BF\d+-/i.test(raw)) {
+    return raw;
+  }
+
   // Khusus No Lot Mesin CASTING: [Formula 3][Date 6][Op 1][Shift 1][Turunan Chart 1 + Urut 1-2]?
   // Contoh: L01011026A2B01 -> L01 011026 A2 B01 | L01011026A2 -> L01 011026 A2 (TANPA SLASH '/')
   const castingFullMatch = raw.match(/^([ML]0\d)(\d{6})([A-Z])(\d)([A-Z]\d{1,2})$/i);
@@ -94,6 +99,11 @@ export function formatInhouseLotInput(input, supplier = 'INHOUSE', spk = '') {
     // Selain INHOUSE: diperbolehkan menggunakan tanda lain (-, ., /, _, #, dll.),
     // KECUALI SPASI (spasi otomatis dihilangkan)
     return str.replace(/\s+/g, '');
+  }
+
+  // 1b. Khusus No Lot Mesin BLOWN (BF1-DDMMYY-GRUPSHIFT): pertahankan tanda hubung '-'
+  if (/^BF\d+(?:-|$)/i.test(str.trim())) {
+    return str.replace(/\s+/g, '').replace(/[^A-Z0-9\-]/g, '');
   }
 
   // 2. Khusus roll yang terindikasi supplier INHOUSE:

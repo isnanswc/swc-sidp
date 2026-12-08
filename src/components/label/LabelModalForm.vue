@@ -48,7 +48,7 @@
                   v-model="form.lot"
                   @input="handleLotInput"
                   required
-                  placeholder="Contoh: M01240826C101"
+                  :placeholder="isBlown ? 'Contoh: BF1-071226-A1' : 'Contoh: M01240826C101'"
                   :class="[
                     'w-full px-2.5 py-1 text-xs border rounded-lg bg-white font-mono font-bold outline-none uppercase shadow-2xs transition-all',
                     lotMismatch ? 'border-red-500 bg-red-50 text-red-700 ring-1 ring-red-500' : 'border-sky-300 focus:border-sky-500 focus:ring-1 focus:ring-sky-500'
@@ -184,7 +184,7 @@
                 <label class="font-bold text-indigo-950 text-[11px]">Turunan <span class="text-red-500">*</span></label>
                 <div class="flex items-center gap-0.5 text-[9.5px]">
                   <button
-                    v-for="ch in activeChartinganList"
+                    v-for="ch in (isBlown ? ['A', 'B'] : activeChartinganList)"
                     :key="ch"
                     type="button"
                     @click="$emit('apply-chartingan', ch)"
@@ -213,7 +213,7 @@
                 v-model="form.turunan"
                 @input="form.turunan = (form.turunan || '').toUpperCase()"
                 required
-                placeholder="HA01"
+                :placeholder="isBlown ? 'A001' : 'HA01'"
                 class="w-full px-2 py-1 text-xs border border-indigo-300 rounded-lg bg-white font-mono font-bold text-red-600 outline-none uppercase focus:ring-1 focus:ring-red-500"
               />
 
@@ -247,7 +247,7 @@
                   :key="op.id"
                   :value="op.id"
                 >
-                  [{{ op.kodeOperator }}] {{ op.nama }} {{ op.active === false ? '(Non-aktif)' : '' }}
+                  [{{ isBlown ? `Grup ${op.kodeGrup || '-'}` : op.kodeOperator }}] {{ op.nama }} {{ op.active === false ? '(Non-aktif)' : '' }}
                 </option>
               </select>
             </div>
@@ -755,6 +755,14 @@ const parseTurunan = (turunanStr) => {
         numDigits: digits
       };
     }
+    if (letters.length === 1) {
+      return {
+        prefix: '',
+        chartingan: letters,
+        noUrut: num,
+        numDigits: digits
+      };
+    }
     return { prefix: letters, chartingan: 'A', noUrut: num, numDigits: digits };
   }
   return { prefix: 'H', chartingan: 'A', noUrut: 1, numDigits: 2 };
@@ -862,7 +870,13 @@ const hasWipRecommendations = computed(() => {
   return props.form.lot && props.form.lot.trim().length >= 2 && wipMatchedRolls.value.length > 0;
 });
 
+const isBlown = computed(() => {
+  const m = String(props.form.mesin || '').trim().toUpperCase();
+  return m.includes('BLOWN') || /^BF\d*$/i.test(m);
+});
+
 const isLotUnregisteredInWip = computed(() => {
+  if (isBlown.value) return false;
   if (!props.form.lot || props.form.lot.trim().length < 2) return false;
   return wipMatchedRolls.value.length === 0;
 });
@@ -887,15 +901,17 @@ const onOperatorSelectInternal = (opId) => {
   if (op) {
     props.form.operator = op.nama;
     props.form.kodeOperator = op.kodeOperator;
-    if (props.form.turunan) {
-      const match = String(props.form.turunan).match(/^([A-Z]+)(\D*)(\d+)$/);
-      if (match) {
-        props.form.turunan = `${op.kodeOperator}${match[2] || 'A'}${match[3]}`;
+    if (!isBlown.value) {
+      if (props.form.turunan) {
+        const match = String(props.form.turunan).match(/^([A-Z]+)(\D*)(\d+)$/);
+        if (match) {
+          props.form.turunan = `${op.kodeOperator}${match[2] || 'A'}${match[3]}`;
+        } else {
+          props.form.turunan = `${op.kodeOperator}A01`;
+        }
       } else {
         props.form.turunan = `${op.kodeOperator}A01`;
       }
-    } else {
-      props.form.turunan = `${op.kodeOperator}A01`;
     }
   }
   emit('handle-operator-select', opId);

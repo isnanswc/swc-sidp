@@ -6019,10 +6019,62 @@ function getOperatorFromTurunan(turunanVal, mesinVal, targetDateVal = null) {
   return op ? `${op.nama} (${op.kodeOperator})` : `OPERATOR ${opPrefix}`;
 }
 
+const isBlownMachine = (mesin) => {
+  const m = String(mesin || '').trim().toUpperCase();
+  return m.includes('BLOWN') || /^BF\d*$/i.test(m);
+};
+
+const formatDateToDDMMYY = (dateStr) => {
+  if (!dateStr) return '';
+  const m = String(dateStr).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}${m[2]}${m[1].slice(-2)}`;
+  return '';
+};
+
+const getBlownOperatorGrup = () => {
+  const ops = configStore.operatorList || [];
+  const targetName = String(form.operator || '').trim().toUpperCase();
+  const targetCode = String(form.kodeOperator || '').trim().toUpperCase();
+  const matched = ops.find(o =>
+    (targetName && String(o.nama || '').trim().toUpperCase() === targetName && isMachineMatch(o.mesin, form.mesin))
+    || (targetCode && String(o.kodeOperator || '').trim().toUpperCase() === targetCode && isMachineMatch(o.mesin, form.mesin))
+  ) || ops.find(o =>
+    (targetName && String(o.nama || '').trim().toUpperCase() === targetName)
+    || (targetCode && String(o.kodeOperator || '').trim().toUpperCase() === targetCode)
+  );
+  return String(matched?.kodeGrup || '').trim().toUpperCase();
+};
+
+const buildBlownLotPrefix = (customDateStr = null) => {
+  const existingMatch = String(form.lot || '').trim().toUpperCase().match(/^(BF\d+)-/);
+  const machinePrefix = existingMatch ? existingMatch[1] : 'BF1';
+  const ddmmyy = formatDateToDDMMYY(customDateStr || form.tanggalManual || form.tanggal || form.tanggalShift || calculateShiftDate());
+  const grup = getBlownOperatorGrup();
+  const shift = String(form.shift || '').trim();
+  const grupShift = `${grup}${shift}`;
+  return `${machinePrefix}-${ddmmyy}-${grupShift}`;
+};
+
 const formatLotTable = (item) => {
   if (!item) return { parentLot: '', childTurunan: '' };
   let lotStr = (item.lot || '').trim();
   let turunanStr = (item.turunan || '').trim().toUpperCase();
+
+  // 0a. Khusus Mesin BLOWN: BF1-DDMMYY-GRUPSHIFT, Turunan: A001 / B003
+  if (isBlownMachine(item.mesin) || /^BF\d+-/i.test(lotStr)) {
+    const cleanLot = lotStr.toUpperCase();
+    const parts = cleanLot.split('-').filter(Boolean);
+    if (parts.length >= 4 && /^[A-Z]\d{3,}$/.test(parts[parts.length - 1])) {
+      return {
+        parentLot: parts.slice(0, -1).join('-'),
+        childTurunan: turunanStr || parts[parts.length - 1]
+      };
+    }
+    return {
+      parentLot: lotStr,
+      childTurunan: turunanStr
+    };
+  }
 
   // 0. Khusus Mesin CASTING: [Formula 3][Date 6][Op 1][Shift 1] -> e.g. L01011026A2, Turunan: B01
   // Format Gabungan: L01011026A2B01 (TANPA PARSER '/')
@@ -8136,6 +8188,7 @@ const form = reactive({
 });
 
 const lotMismatch = computed(() => {
+  if (isBlownMachine(form.mesin) || /^BF\d+-/i.test(form.lot || '')) return false;
   // Hanya berlaku jika supplier adalah INHOUSE (case-insensitive)
   const supplier = (form.supplier || '').trim().toUpperCase();
   if (supplier !== 'INHOUSE') return false;
@@ -8916,8 +8969,36 @@ function parseTurunan(turunanStr) {
   return result;
 }
 
+function getNextBlownTurunan(prevTurunan = '', formulaKode = '') {
+  const parsed = parseTurunan(prevTurunan);
+  const sideLetter = (parsed.chartingan === 'B') ? 'B' : 'A';
+  let maxUrut = parsed.noUrut || 0;
+
+  const targetFormula = String(formulaKode || form?.kode || '').trim().toUpperCase();
+  if (targetFormula) {
+    const related = (labelStore.labels || []).filter(l => {
+      if (!l.turunan) return false;
+      if (!isBlownMachine(l.mesin) && !/^BF\d+-/i.test(l.lot || '')) return false;
+      return String(l.kode || '').trim().toUpperCase() === targetFormula;
+    });
+    for (const l of related) {
+      const m = String(l.turunan).trim().toUpperCase().match(/^([AB])(\d{1,4})$/);
+      if (m) {
+        const n = parseInt(m[2], 10);
+        if (n > maxUrut) maxUrut = n;
+      }
+    }
+  }
+
+  const nextNo = maxUrut > 0 ? maxUrut + 1 : 1;
+  return `${sideLetter}${String(nextNo).padStart(3, '0')}`;
+}
+
 function getNextTurunan(prevTurunan, lot = '', forcePrefix = null, targetMesin = '') {
   const currentMesin = String(targetMesin || form?.mesin || '').toUpperCase();
+  if (isBlownMachine(currentMesin)) {
+    return getNextBlownTurunan(prevTurunan, form?.kode);
+  }
   const parsed = parseTurunan(prevTurunan);
   const chartingan = parsed.chartingan || 'A';
   const isCasting = currentMesin === 'CASTING' || parsed.isCasting;
@@ -9161,6 +9242,11 @@ function getSmartNextSubKode(item = null, mesinOverride = '', kodePackOverride =
 
 const applyChartinganToForm = (letter) => {
   const parsed = parseTurunan(form.turunan);
+  if (isBlownMachine(form.mesin)) {
+    const formattedNum = String(parsed.noUrut || 1).padStart(3, '0');
+    form.turunan = `${letter.toUpperCase()}${formattedNum}`;
+    return;
+  }
   const formattedNum = String(parsed.noUrut || 1).padStart(2, '0');
   if (parsed.isCasting || form.mesin === 'CASTING') {
     form.turunan = `${letter.toUpperCase()}${formattedNum}`;
@@ -9178,7 +9264,9 @@ const advanceFormTurunan = () => {
 // Menambah (+1) atau mengurangi (-1) nomor urut turunan sesuai karakteristik mesin
 const stepFormTurunan = (delta) => {
   if (!form.turunan) {
-    if (form.mesin === 'CASTING') {
+    if (isBlownMachine(form.mesin)) {
+      form.turunan = 'A001';
+    } else if (form.mesin === 'CASTING') {
       form.turunan = 'A01';
     } else if (form.mesin === 'REWIND') {
       const op = form.kodeOperator || 'J';
@@ -9193,6 +9281,11 @@ const stepFormTurunan = (delta) => {
   const parsed = parseTurunan(form.turunan);
   const currentNum = parsed.noUrut || 1;
   const newNum = Math.max(1, currentNum + delta);
+  if (isBlownMachine(form.mesin)) {
+    const side = parsed.chartingan === 'B' ? 'B' : 'A';
+    form.turunan = `${side}${String(newNum).padStart(3, '0')}`;
+    return;
+  }
   const numDigits = (parsed.isCasting || form.mesin === 'CASTING') ? 2 : (parsed.numDigits || 2);
   const formattedNum = String(newNum).padStart(numDigits, '0');
 
@@ -9333,6 +9426,13 @@ const handleOperatorSelect = (opId) => {
   if (!op) return;
   form.operator = op.nama;
   form.kodeOperator = op.kodeOperator;
+  if (isBlownMachine(form.mesin)) {
+    if (!form.lot || /^BF\d+-\d{6}-[A-Z0-9]*$/i.test(form.lot.trim())) {
+      form.lot = buildBlownLotPrefix();
+    }
+    updateAutoFields();
+    return;
+  }
   // Ganti kode operator pada prefix turunan
   if (form.turunan) {
     const parsed = parseTurunan(form.turunan);
@@ -9358,6 +9458,7 @@ const onSelectOperator = handleOperatorSelect;
 
 // Sinkronisasi otomatis form.operator saat mengetik form.turunan pada mode input baru / duplicate
 watch(() => form.turunan, () => {
+  if (isBlownMachine(form.mesin)) return;
   if (!isEditing.value || !form.operator) {
     if (detectedOperator.value) {
       form.operator = detectedOperator.value.nama;
@@ -9430,6 +9531,23 @@ const getActiveShiftOperator = (machineName) => {
   return machineOps[0] || null;
 };
 
+// Sinkronisasi otomatis template No. Lot & reset turunan per formula khusus Mesin BLOWN
+watch(() => [form.shift, form.tanggal, form.tanggalManual], () => {
+  if (!isEditing.value && isBlownMachine(form.mesin)) {
+    if (!form.lot || /^BF\d+-\d{6}-[A-Z0-9]*$/i.test(String(form.lot).trim())) {
+      form.lot = buildBlownLotPrefix();
+    }
+  }
+});
+
+watch(() => form.kode, (newKode, oldKode) => {
+  if (!isEditing.value && !isDuplicating.value && isBlownMachine(form.mesin) && newKode !== oldKode) {
+    const parsed = parseTurunan(form.turunan);
+    const side = parsed.chartingan === 'B' ? 'B' : 'A';
+    form.turunan = getNextBlownTurunan(side, newKode);
+  }
+});
+
 // Saat operator mengubah pilihan mesin di form modal, sesuaikan operator & turunan ke operator aktif shift mesin tersebut
 watch(() => form.mesin, (newMesin, oldMesin) => {
   if (isDuplicating.value) return;
@@ -9441,22 +9559,31 @@ watch(() => form.mesin, (newMesin, oldMesin) => {
       lotSearchSource.value = 'WIP';
     }
     if (!isEditing.value) {
-      const activeOp = getActiveShiftOperator(newMesin);
-      if (activeOp) {
-        form.operator = activeOp.nama;
-        form.kodeOperator = activeOp.kodeOperator;
-      } else {
+      if (isBlownMachine(newMesin)) {
+        // Khusus BLOWN: nonaktifkan auto-shift & auto-operator; user pilih sendiri
+        form.shift = '';
         form.operator = '';
         form.kodeOperator = '';
-      }
-      const opPrefix = form.kodeOperator || (newMesin === 'REWIND' ? 'J' : 'H');
-      if (newMesin === 'CASTING') {
-        form.turunan = 'A01';
-      } else if (newMesin === 'REWIND') {
-        const shiftDigit = (String(form.shift).includes('2')) ? '2' : '1';
-        form.turunan = `${opPrefix}${shiftDigit}01`;
+        form.lot = buildBlownLotPrefix();
+        form.turunan = getNextBlownTurunan('', form.kode);
       } else {
-        form.turunan = `${opPrefix}A01`;
+        const activeOp = getActiveShiftOperator(newMesin);
+        if (activeOp) {
+          form.operator = activeOp.nama;
+          form.kodeOperator = activeOp.kodeOperator;
+        } else {
+          form.operator = '';
+          form.kodeOperator = '';
+        }
+        const opPrefix = form.kodeOperator || (newMesin === 'REWIND' ? 'J' : 'H');
+        if (newMesin === 'CASTING') {
+          form.turunan = 'A01';
+        } else if (newMesin === 'REWIND') {
+          const shiftDigit = (String(form.shift).includes('2')) ? '2' : '1';
+          form.turunan = `${opPrefix}${shiftDigit}01`;
+        } else {
+          form.turunan = `${opPrefix}A01`;
+        }
       }
       // Otomatis terisi urutan kodePack mesin baru
       const nextSubNum = getSmartNextSubKode(null, newMesin, form.kodePack);
@@ -9636,29 +9763,39 @@ const openModal = async (item = -1) => {
       : 'SLITTING';
     form.mesin = activeSheetMesin;
     const currentShift = scheduleStore.getCurrentShiftInfo(null, form.mesin);
-    form.shift = currentShift.shiftCode;
     form.tanggalShift = currentShift.date;
     form.tanggal = currentShift.date;
-    // Ambil default operator aktif shift untuk mesin ini (100% dari database real)
-    const activeOp = getActiveShiftOperator(form.mesin);
-    if (activeOp) {
-      form.operator = activeOp.nama;
-      form.kodeOperator = activeOp.kodeOperator || '';
-    } else {
+    if (isBlownMachine(form.mesin)) {
+      // Khusus BLOWN: nonaktifkan auto-shift & auto-operator
+      form.shift = '';
       form.operator = '';
       form.kodeOperator = '';
-    }
-    const opPrefix = form.kodeOperator || (form.mesin === 'REWIND' ? 'J' : 'H');
-    if (form.mesin === 'CASTING') {
-      form.turunan = 'A01';
+      form.lot = buildBlownLotPrefix(currentShift.date);
+      form.turunan = getNextBlownTurunan('', form.kode);
       lotSearchSource.value = 'WIP';
-    } else if (form.mesin === 'REWIND') {
-      const shiftDigit = (String(form.shift).includes('2')) ? '2' : '1';
-      form.turunan = `${opPrefix}${shiftDigit}01`;
-      lotSearchSource.value = 'DATA_ROLL';
     } else {
-      form.turunan = `${opPrefix}A01`;
-      lotSearchSource.value = 'WIP';
+      form.shift = currentShift.shiftCode;
+      // Ambil default operator aktif shift untuk mesin ini (100% dari database real)
+      const activeOp = getActiveShiftOperator(form.mesin);
+      if (activeOp) {
+        form.operator = activeOp.nama;
+        form.kodeOperator = activeOp.kodeOperator || '';
+      } else {
+        form.operator = '';
+        form.kodeOperator = '';
+      }
+      const opPrefix = form.kodeOperator || (form.mesin === 'REWIND' ? 'J' : 'H');
+      if (form.mesin === 'CASTING') {
+        form.turunan = 'A01';
+        lotSearchSource.value = 'WIP';
+      } else if (form.mesin === 'REWIND') {
+        const shiftDigit = (String(form.shift).includes('2')) ? '2' : '1';
+        form.turunan = `${opPrefix}${shiftDigit}01`;
+        lotSearchSource.value = 'DATA_ROLL';
+      } else {
+        form.turunan = `${opPrefix}A01`;
+        lotSearchSource.value = 'WIP';
+      }
     }
     updateAutoFields();
     // Otomatis terisi urutan kodePack masing-masing mesin
@@ -9954,20 +10091,6 @@ const duplicateData = (item) => {
       .trim();
   }
 
-  const currentShiftInfo = scheduleStore.getCurrentShiftInfo(null, form.mesin || item.mesin);
-  form.shift = currentShiftInfo?.shiftCode || item.shift || '1';
-
-  // Ambil operator shift aktif saat ini untuk mesin terkait (100% Operator Aktif)
-  const activeOp = getActiveShiftOperator(form.mesin || item.mesin);
-  const targetOpCode = activeOp?.kodeOperator 
-    || ((configStore.activeOperators || []).find(o => o.kodeOperator === item.kodeOperator)?.kodeOperator)
-    || (configStore.activeOperators?.[0]?.kodeOperator) 
-    || 'H';
-  const targetOpName = activeOp?.nama 
-    || ((configStore.activeOperators || []).find(o => o.kodeOperator === targetOpCode)?.nama)
-    || (configStore.activeOperators?.[0]?.nama) 
-    || '';
-
   // Hitung tanggal shift & kode pack otomatis terlebih dahulu
   const tglShift = calculateShiftDate();
   form.tanggalShift = tglShift;
@@ -9983,63 +10106,90 @@ const duplicateData = (item) => {
   }
   form.kodePack = generateKodePack(form.tanggal, form.mesin);
 
+  const isBlown = isBlownMachine(form.mesin || item.mesin);
   const isCasting = String(form.mesin || item.mesin || '').toUpperCase() === 'CASTING';
 
-  // Auto-complete Turunan cerdas berlaku untuk SEMUA chart (A, B, C, D, dst)
-  // Menjaga chartingan posisi asli (A/B/C/D) dan mengadopsi kode operator shift yang aktif
-  const nextTurunanVal = getNextTurunan(item.turunan, item.lot, targetOpCode, form.mesin || item.mesin);
-  form.turunan = nextTurunanVal;
+  if (isBlown) {
+    // Khusus BLOWN saat duplikat: salin shift & operator dari label asal (tanpa auto-shift)
+    form.shift = item.shift || '';
+    form.operator = item.operator || '';
+    form.kodeOperator = item.kodeOperator || '';
+    form.lot = (item.lot && /^BF\d+-\d{6}-[A-Z0-9]+$/i.test(String(item.lot).trim()))
+      ? String(item.lot).trim().toUpperCase()
+      : buildBlownLotPrefix(form.tanggal);
+    form.turunan = getNextBlownTurunan(item.turunan, item.kode || form.kode);
+    lotSearchSource.value = 'WIP';
+  } else {
+    const currentShiftInfo = scheduleStore.getCurrentShiftInfo(null, form.mesin || item.mesin);
+    form.shift = currentShiftInfo?.shiftCode || item.shift || '1';
 
-  // Khusus Mesin Casting: Sinkronkan No Lot HANYA jika form.lot adalah lot gabungan yang membawa turunan di belakangnya (> 11 karakter, misal L01011026A2B01 -> L01011026A2B02)
-  if (isCasting && item.lot && String(form.lot).trim().length > 11) {
-    const parsedOld = parseTurunan(item.turunan);
-    const parsedNew = parseTurunan(nextTurunanVal);
-    const oldChart = parsedOld.chartingan || '';
-    const oldNum = parsedOld.noUrut;
-    const newChart = parsedNew.chartingan || oldChart;
-    const newNum = parsedNew.noUrut;
+    // Ambil operator shift aktif saat ini untuk mesin terkait (100% Operator Aktif)
+    const activeOp = getActiveShiftOperator(form.mesin || item.mesin);
+    const targetOpCode = activeOp?.kodeOperator 
+      || ((configStore.activeOperators || []).find(o => o.kodeOperator === item.kodeOperator)?.kodeOperator)
+      || (configStore.activeOperators?.[0]?.kodeOperator) 
+      || 'H';
+    const targetOpName = activeOp?.nama 
+      || ((configStore.activeOperators || []).find(o => o.kodeOperator === targetOpCode)?.nama)
+      || (configStore.activeOperators?.[0]?.nama) 
+      || '';
 
-    if (oldChart && oldNum !== undefined) {
-      const regexOldTail2 = new RegExp(`${oldChart}${String(oldNum).padStart(2, '0')}$`, 'i');
-      if (regexOldTail2.test(form.lot)) {
-        form.lot = form.lot.replace(regexOldTail2, `${newChart}${String(newNum).padStart(2, '0')}`);
+    // Auto-complete Turunan cerdas berlaku untuk SEMUA chart (A, B, C, D, dst)
+    // Menjaga chartingan posisi asli (A/B/C/D) dan mengadopsi kode operator shift yang aktif
+    const nextTurunanVal = getNextTurunan(item.turunan, item.lot, targetOpCode, form.mesin || item.mesin);
+    form.turunan = nextTurunanVal;
+
+    // Khusus Mesin Casting: Sinkronkan No Lot HANYA jika form.lot adalah lot gabungan yang membawa turunan di belakangnya (> 11 karakter, misal L01011026A2B01 -> L01011026A2B02)
+    if (isCasting && item.lot && String(form.lot).trim().length > 11) {
+      const parsedOld = parseTurunan(item.turunan);
+      const parsedNew = parseTurunan(nextTurunanVal);
+      const oldChart = parsedOld.chartingan || '';
+      const oldNum = parsedOld.noUrut;
+      const newChart = parsedNew.chartingan || oldChart;
+      const newNum = parsedNew.noUrut;
+
+      if (oldChart && oldNum !== undefined) {
+        const regexOldTail2 = new RegExp(`${oldChart}${String(oldNum).padStart(2, '0')}$`, 'i');
+        if (regexOldTail2.test(form.lot)) {
+          form.lot = form.lot.replace(regexOldTail2, `${newChart}${String(newNum).padStart(2, '0')}`);
+        }
       }
     }
-  }
 
-  const parsedNext = parseTurunan(nextTurunanVal);
-  let prefix = targetOpCode;
-  if (isCasting) {
-    prefix = '';
-    form.operator = targetOpName;
-    form.kodeOperator = '';
-  } else if (parsedNext.isCompoundRewind) {
-    prefix = parsedNext.prefix || targetOpCode;
-    form.operator = targetOpName;
-    form.kodeOperator = prefix;
-  } else {
-    prefix = parsedNext.prefix || targetOpCode;
-    form.operator = targetOpName;
-    form.kodeOperator = prefix;
-  }
-  if (form.mesin === 'REWIND') {
-    const rewindCode = getOperatorCodeFromTurunan(nextTurunanVal, 'REWIND') || prefix;
-    const rewindOp = (configStore.activeOperators || []).find(o => o.kodeOperator === rewindCode && isMachineMatch(o.mesin, 'REWIND'))
-      || (configStore.operatorList || []).find(o => o.kodeOperator === rewindCode && isMachineMatch(o.mesin, 'REWIND'));
-    if (rewindOp) {
-      form.operator = rewindOp.nama;
-      form.kodeOperator = rewindOp.kodeOperator;
+    const parsedNext = parseTurunan(nextTurunanVal);
+    let prefix = targetOpCode;
+    if (isCasting) {
+      prefix = '';
+      form.operator = targetOpName;
+      form.kodeOperator = '';
+    } else if (parsedNext.isCompoundRewind) {
+      prefix = parsedNext.prefix || targetOpCode;
+      form.operator = targetOpName;
+      form.kodeOperator = prefix;
     } else {
-      form.kodeOperator = rewindCode;
+      prefix = parsedNext.prefix || targetOpCode;
+      form.operator = targetOpName;
+      form.kodeOperator = prefix;
     }
-  }
-  if (parsedNext.isCasting && parsedNext.shift) {
-    form.shift = parsedNext.shift;
-  }
-  if (form.mesin === 'REWIND') {
-    lotSearchSource.value = 'DATA_ROLL';
-  } else {
-    lotSearchSource.value = 'WIP';
+    if (form.mesin === 'REWIND') {
+      const rewindCode = getOperatorCodeFromTurunan(nextTurunanVal, 'REWIND') || prefix;
+      const rewindOp = (configStore.activeOperators || []).find(o => o.kodeOperator === rewindCode && isMachineMatch(o.mesin, 'REWIND'))
+        || (configStore.operatorList || []).find(o => o.kodeOperator === rewindCode && isMachineMatch(o.mesin, 'REWIND'));
+      if (rewindOp) {
+        form.operator = rewindOp.nama;
+        form.kodeOperator = rewindOp.kodeOperator;
+      } else {
+        form.kodeOperator = rewindCode;
+      }
+    }
+    if (parsedNext.isCasting && parsedNext.shift) {
+      form.shift = parsedNext.shift;
+    }
+    if (form.mesin === 'REWIND') {
+      lotSearchSource.value = 'DATA_ROLL';
+    } else {
+      lotSearchSource.value = 'WIP';
+    }
   }
 
   // Deteksi jika label asal yang diduplikat berstatus HOLD / 0000
