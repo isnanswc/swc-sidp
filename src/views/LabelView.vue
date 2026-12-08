@@ -10108,6 +10108,7 @@ const duplicateData = (item) => {
 
   const isBlown = isBlownMachine(form.mesin || item.mesin);
   const isCasting = String(form.mesin || item.mesin || '').toUpperCase() === 'CASTING';
+  let nextTurunanVal = '';
 
   if (isBlown) {
     // Khusus BLOWN saat duplikat: salin shift & operator dari label asal (tanpa auto-shift)
@@ -10117,7 +10118,8 @@ const duplicateData = (item) => {
     form.lot = (item.lot && /^BF\d+-\d{6}-[A-Z0-9]+$/i.test(String(item.lot).trim()))
       ? String(item.lot).trim().toUpperCase()
       : buildBlownLotPrefix(form.tanggal);
-    form.turunan = getNextBlownTurunan(item.turunan, item.kode || form.kode);
+    nextTurunanVal = getNextBlownTurunan(item.turunan, item.kode || form.kode);
+    form.turunan = nextTurunanVal;
     lotSearchSource.value = 'WIP';
   } else {
     const currentShiftInfo = scheduleStore.getCurrentShiftInfo(null, form.mesin || item.mesin);
@@ -10136,7 +10138,7 @@ const duplicateData = (item) => {
 
     // Auto-complete Turunan cerdas berlaku untuk SEMUA chart (A, B, C, D, dst)
     // Menjaga chartingan posisi asli (A/B/C/D) dan mengadopsi kode operator shift yang aktif
-    const nextTurunanVal = getNextTurunan(item.turunan, item.lot, targetOpCode, form.mesin || item.mesin);
+    nextTurunanVal = getNextTurunan(item.turunan, item.lot, targetOpCode, form.mesin || item.mesin);
     form.turunan = nextTurunanVal;
 
     // Khusus Mesin Casting: Sinkronkan No Lot HANYA jika form.lot adalah lot gabungan yang membawa turunan di belakangnya (> 11 karakter, misal L01011026A2B01 -> L01011026A2B02)
