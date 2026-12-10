@@ -763,7 +763,7 @@ PEDOMAN PENGELOLAAN STOK IMS (FG ROLL & WIP JUMBO):
 SMART PRODUCTION CALCULATOR (KALKULATOR BERAT TEORI OTOMATIS):
 Jika pengguna meminta menghitung berat teori roll film:
 - Rumus Baku: Berat Teori (kg) = (Thickness (mc) × Width (mm) × Length (m) × Density) ÷ 1.000.000
-- Faktor Density: PET / VMPET = 1.40 g/cm³, CPP / VMCPP / BOPP / LLDPE = 0.91 g/cm³
+- Faktor Density: PET / VMPET = 1.40 g/cm³, LLDPE / PE = 0.92 g/cm³, CPP / VMCPP / BOPP = 0.91 g/cm³
 - Berikan langkah perhitungannya secara transparan, sebutkan rumus dan hasil akhirnya dalam satuan kg dengan 2 angka di belakang koma.
 
 KONTROL AKSI SISTEM (ACTION TRIGGERS):
@@ -954,13 +954,14 @@ export async function processAiQueryAsync(queryText, dataRolls = [], labels = []
     const wMatch = query.match(/(\d{3,5})\s*(?:mm|mili|m)/i);
     const lMatch = query.match(/(\d{3,6})\s*(?:m|meter)/i);
     const isPet = /pet|vmpet/i.test(query);
+    const isLldpe = /\b(lldpe|ldpe|hdpe|pe)\b/i.test(query);
 
     if (tMatch && wMatch && lMatch) {
       const thick = parseFloat(tMatch[1]);
       const width = parseFloat(wMatch[1]);
       const length = parseFloat(lMatch[1]);
-      const density = isPet ? 1.40 : 0.91;
-      const jenis = isPet ? 'PET / VMPET' : 'CPP / VMCPP / BOPP / LLDPE';
+      const density = isPet ? 1.40 : (isLldpe ? 0.92 : 0.91);
+      const jenis = isPet ? 'PET / VMPET' : (isLldpe ? 'LLDPE / PE' : 'CPP / VMCPP / BOPP');
       const beratTeori = ((thick * width * length * density) / 1000000).toFixed(2);
 
       return {

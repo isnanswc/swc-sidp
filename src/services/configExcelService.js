@@ -455,7 +455,7 @@ export async function applyImportConfigToDb(param1, param2, param3, param4) {
         tipeBahan: (rowObj.tipeBahan || '').trim(),
         jenisBahan: (rowObj.jenisBahan || '').trim(),
         kategoriFilm: (rowObj.kategoriFilm || '').trim(),
-        density: parseFloat(rowObj.density) || (['PET', 'VMPET'].includes(jenisClean) ? 1.4 : 0.91),
+        density: parseFloat(rowObj.density) || (['PET', 'VMPET'].includes(jenisClean) ? 1.4 : (['LLDPE', 'PE', 'LDPE', 'HDPE'].includes(jenisClean) ? 0.92 : 0.91)),
         keterangan: (rowObj.keterangan || '').trim(),
         supplier: (rowObj.supplier || '').trim(),
         active: String(rowObj.active).toLowerCase() !== 'non-aktif' && rowObj.active !== false,

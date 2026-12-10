@@ -499,7 +499,8 @@ export function generateUniqID(prefix = 'LBL') {
 export const generateUUID = generateUniqID;
 
 function calculateNetto(thick, width, length, jenis) {
-  const faktor = ["VMPET", "PET"].includes(jenis) ? 1.4 : 0.91;
+  const j = String(jenis || '').trim().toUpperCase();
+  const faktor = ['VMPET', 'PET'].includes(j) ? 1.4 : (['LLDPE', 'PE', 'LDPE', 'HDPE'].includes(j) ? 0.92 : 0.91);
   return ((parseFloat(thick || 0) * parseFloat(width || 0) * parseFloat(length || 0) * faktor) / 1000000).toFixed(2);
 }
 

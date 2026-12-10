@@ -4555,7 +4555,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import { useLabelStore, compareHierarkiLabel, normalizeTurunan, formatTurunanDisplay, getOperatorCodeFromTurunan } from '@/stores/labelStore';
-import { useConfigStore, getDefaultFilmAlias } from '@/stores/configStore';
+import { useConfigStore, getDefaultFilmAlias, getDefaultDensityByJenis } from '@/stores/configStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useWipStore } from '@/stores/wipStore';
 import { useDataRollStore } from '@/stores/dataRollStore';
@@ -6195,11 +6195,15 @@ const jumpToPage = () => {
 
 const getDensityForJenis = (jenis, kodeFormula = '') => {
   if (!jenis) return 0.91;
-  const matched = configStore.filmConfigs.find(r => r.jenis === jenis && r.kodeFormula === kodeFormula);
-  if (matched && matched.density) return parseFloat(matched.density);
-  const byJenis = configStore.filmConfigs.find(r => r.jenis === jenis);
-  if (byJenis && byJenis.density) return parseFloat(byJenis.density);
-  return ['VMPET', 'PET'].includes(jenis) ? 1.4 : 0.91;
+  const j = String(jenis).trim().toUpperCase();
+  const k = String(kodeFormula || '').trim().toUpperCase();
+  if (k) {
+    const matched = configStore.filmConfigs.find(
+      r => String(r.jenis || '').trim().toUpperCase() === j && String(r.kodeFormula || '').trim().toUpperCase() === k
+    );
+    if (matched && matched.density) return parseFloat(matched.density);
+  }
+  return getDefaultDensityByJenis(j);
 };
 
 const calculateBeratTeori = (thick, width, meter, density) => {
@@ -8362,15 +8366,7 @@ function getLabelSign(item) {
 
 function calculateNetto(thick, width, length, jenis, kode) {
   if (!thick || !width || !length) return '';
-  // Lookup density dari configStore berdasarkan jenis + kode
-  let faktor = 0.91;
-  const matched = configStore.filmConfigs.find(r => r.jenis === jenis && r.kodeFormula === kode);
-  if (matched) {
-    faktor = matched.density;
-  } else {
-    const byJenis = configStore.filmConfigs.find(r => r.jenis === jenis);
-    faktor = byJenis ? byJenis.density : (['VMPET', 'PET'].includes(jenis) ? 1.4 : 0.91);
-  }
+  const faktor = getDensityForJenis(jenis, kode);
   return ((parseFloat(thick || 0) * parseFloat(width || 0) * parseFloat(length || 0) * faktor) / 1000000).toFixed(2);
 }
 

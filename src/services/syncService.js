@@ -767,7 +767,7 @@ export async function pushLocalToSupabase(tableOrForceAll = false) {
               kategori_film: f.kategoriFilm || '',
               keterangan: f.keterangan || '',
               supplier: f.supplier || '',
-              density: parseFloat(f.density) || 0.91,
+              density: parseFloat(f.density) || (['PET', 'VMPET'].includes(String(f.jenis || '').toUpperCase()) ? 1.4 : (['LLDPE', 'PE', 'LDPE', 'HDPE'].includes(String(f.jenis || '').toUpperCase()) ? 0.92 : 0.91)),
               active: f.active !== false,
               created_at: f.createdAt || new Date().toISOString(),
               updated_at: f.updatedAt || new Date().toISOString()

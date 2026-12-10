@@ -35,6 +35,13 @@ export const isMachineMatch = (opMesin, targetMesin) => {
   return false;
 };
 
+export function getDefaultDensityByJenis(jenis = '') {
+  const j = String(jenis || '').trim().toUpperCase();
+  if (['PET', 'VMPET'].includes(j)) return 1.4;
+  if (['LLDPE', 'PE', 'LDPE', 'HDPE'].includes(j)) return 0.92;
+  return 0.91;
+}
+
 const DEFAULT_FILM_CONFIGS = [
   { jenis: 'CPP', kodeFormula: 'M01', alias: 'TPMGS', tipeBahan: 'LG', jenisBahan: 'Transparent', kategoriFilm: 'POLOS', density: 0.91, speed: 600, supplier: 'INHOUSE' },
   { jenis: 'CPP', kodeFormula: 'M02', alias: 'TPMGS', tipeBahan: 'LG', jenisBahan: 'Transparent', kategoriFilm: 'POLOS', density: 0.91, speed: 600, supplier: 'INHOUSE' },
@@ -727,7 +734,7 @@ export const useConfigStore = defineStore('configStore', {
         jenis: jenisClean,
         kodeFormula: kodeClean,
         alias: aliasClean,
-        density: parseFloat(row.density) || 0.91,
+        density: parseFloat(row.density) || getDefaultDensityByJenis(jenisClean),
         createdAt: now,
         updatedAt: now
       };
@@ -762,7 +769,7 @@ export const useConfigStore = defineStore('configStore', {
         jenis: jenisClean,
         kodeFormula: kodeClean,
         alias: aliasClean,
-        density: parseFloat(changes.density) || 0.91,
+        density: parseFloat(changes.density) || getDefaultDensityByJenis(jenisClean),
         updatedAt: now
       };
       await db.film_configs.update(id, updated);

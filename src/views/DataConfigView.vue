@@ -1028,7 +1028,7 @@
             </div>
             <div>
               <label class="block text-[11px] font-bold text-zinc-700 mb-1">Density *</label>
-              <input v-model.number="filmForm.density" type="number" step="0.01" class="w-full px-2.5 py-2 text-xs border border-zinc-300 rounded-xl focus:ring-1 focus:ring-red-500 outline-none font-mono font-bold" />
+              <input v-model.number="filmForm.density" type="number" step="0.001" class="w-full px-2.5 py-2 text-xs border border-zinc-300 rounded-xl focus:ring-1 focus:ring-red-500 outline-none font-mono font-bold" />
             </div>
             <div>
               <label class="block text-[11px] font-bold text-zinc-700 mb-1">Speed Slitting (m/min) *</label>
@@ -1725,7 +1725,7 @@
 
 <script setup>
 import { ref, computed, reactive, onMounted } from 'vue';
-import { useConfigStore, normalizeResinName } from '@/stores/configStore';
+import { useConfigStore, normalizeResinName, getDefaultDensityByJenis } from '@/stores/configStore';
 import {
   exportAllConfigsToExcel,
   exportSingleConfigToExcel,
@@ -1956,6 +1956,15 @@ const openFilmModal = (row = null) => {
   }
   showFilmModal.value = true;
 };
+
+watch(() => filmForm.jenis, (newJenis, oldJenis) => {
+  if (editingFilm.value || !newJenis) return;
+  const prevDefault = getDefaultDensityByJenis(oldJenis);
+  const currentDensity = parseFloat(filmForm.density);
+  if (!currentDensity || currentDensity === prevDefault || [0.91, 0.92, 1.4].includes(currentDensity)) {
+    filmForm.density = getDefaultDensityByJenis(newJenis);
+  }
+});
 
 const closeFilmModal = () => {
   showFilmModal.value = false;
