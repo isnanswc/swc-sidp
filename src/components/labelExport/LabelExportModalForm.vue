@@ -285,8 +285,8 @@
               </div>
             </div>
 
-            <!-- Row 4: Netto & Core (Auto-Calculated with manual override) -->
-            <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <!-- Row 4: Netto, Diameter Core & Core Weight (Auto-Calculated with manual override) -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
               <div class="p-2 bg-white rounded-lg border border-slate-200 shadow-2xs">
                 <div class="flex items-center justify-between mb-0.5">
                   <label class="font-bold text-slate-800 text-[11px]">Netto (KG)</label>
@@ -302,8 +302,23 @@
 
               <div class="p-2 bg-white rounded-lg border border-slate-200 shadow-2xs">
                 <div class="flex items-center justify-between mb-0.5">
+                  <label class="font-bold text-slate-800 text-[11px]">Diameter Core</label>
+                  <span class="text-[9px] text-blue-600 font-bold">Pilih</span>
+                </div>
+                <select
+                  v-model.number="form.diameterCore"
+                  @change="recalculateFields"
+                  class="w-full px-2 py-1 text-xs font-bold text-slate-900 rounded border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 outline-none"
+                >
+                  <option :value="3">3"</option>
+                  <option :value="6">6"</option>
+                </select>
+              </div>
+
+              <div class="p-2 bg-white rounded-lg border border-slate-200 shadow-2xs">
+                <div class="flex items-center justify-between mb-0.5">
                   <label class="font-bold text-slate-800 text-[11px]">Core (KG)</label>
-                  <span class="text-[9px] text-emerald-600 font-bold">Diameter 3"</span>
+                  <span class="text-[9px] text-emerald-600 font-bold">Diameter {{ form.diameterCore || 3 }}"</span>
                 </div>
                 <input
                   v-model="form.core"
@@ -554,7 +569,8 @@ const triggerManualLookup = async () => {
       form.treatment = res.treatment || 'INSIDE';
       form.type = res.type || formatExportType(res.kodeFormula, res.thickness);
       form.netto = res.netto || calculateExportNetto(res.thickness, res.width, res.length, res.jenis);
-      form.core = res.core || calculateExportCore(res.width, 3);
+      form.diameterCore = Number(res.diameterCore) || 3;
+      form.core = res.core || calculateExportCore(res.width, form.diameterCore);
       form.join = res.join !== undefined ? String(res.join) : '0';
       // Nomor OK sengaja dikosongkan saat tarik data agar diisi manual oleh user
       form.nomorOk = '';
@@ -603,7 +619,7 @@ watch(
           treatment: store.editingItem.treatment || 'INSIDE',
           netto: store.editingItem.netto || '',
           core: store.editingItem.core || '',
-          diameterCore: store.editingItem.diameterCore || 3,
+          diameterCore: Number(store.editingItem.diameterCore) || 3,
           join: store.editingItem.join !== undefined ? store.editingItem.join : '0'
         });
       } else {
