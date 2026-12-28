@@ -313,7 +313,7 @@
     </div>
 
     <!-- Data Table Container (MODE 1: FLAT TABLE) -->
-    <div v-if="viewMode === 'table'" class="bg-white rounded-2xl border border-zinc-200 shadow-xs overflow-hidden">
+    <div v-if="viewMode === 'table'" id="label-table-top-anchor" class="bg-white rounded-2xl border border-zinc-200 shadow-xs overflow-hidden">
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs border-collapse">
           <thead @contextmenu.prevent="openColumnModal" title="Klik kanan untuk atur kolom tabel">
@@ -5583,10 +5583,76 @@ const scrollToLatestEntry = (delay = 200) => {
   });
 };
 
+const lastNonBlownSort = reactive({
+  sortBy: 'hierarki',
+  sortOrder: 'asc'
+});
+let isSwitchingMachineSort = false;
+let activeSortProfile = isBlownMachine(labelStore.filterMesin) ? 'blown' : 'default';
+
+const isNewestFirstSort = () => labelStore.sortBy === 'id' && labelStore.sortOrder === 'desc';
+
+const scrollToTableTop = (delay = 150) => {
+  if (viewMode.value !== 'table') return;
+  nextTick(() => {
+    setTimeout(() => {
+      const el = document.getElementById('label-table-top-anchor');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, delay);
+  });
+};
+
+const syncTablePositionForSort = (delay = 200) => {
+  if (viewMode.value !== 'table') return;
+  if (isNewestFirstSort()) {
+    labelStore.currentPage = 1;
+    scrollToTableTop(delay);
+  } else {
+    labelStore.currentPage = Math.max(1, labelStore.totalPages);
+    scrollToLatestEntry(delay);
+  }
+};
+
+const applyDefaultSortForMachine = (mesin) => {
+  const nextProfile = isBlownMachine(mesin) ? 'blown' : 'default';
+  if (nextProfile === activeSortProfile) return;
+
+  isSwitchingMachineSort = true;
+  if (nextProfile === 'blown') {
+    lastNonBlownSort.sortBy = labelStore.sortBy;
+    lastNonBlownSort.sortOrder = labelStore.sortOrder;
+    labelStore.sortBy = 'id';
+    labelStore.sortOrder = 'desc';
+  } else {
+    labelStore.sortBy = lastNonBlownSort.sortBy || 'hierarki';
+    labelStore.sortOrder = lastNonBlownSort.sortOrder || 'asc';
+  }
+  activeSortProfile = nextProfile;
+  nextTick(() => {
+    isSwitchingMachineSort = false;
+  });
+};
+
+watch([() => labelStore.sortBy, () => labelStore.sortOrder], ([newSortBy, newSortOrder]) => {
+  if (isSwitchingMachineSort) return;
+  if (!isBlownMachine(labelStore.filterMesin)) {
+    lastNonBlownSort.sortBy = newSortBy;
+    lastNonBlownSort.sortOrder = newSortOrder;
+  }
+});
+
+watch(() => labelStore.filterMesin, (newMesin) => {
+  applyDefaultSortForMachine(newMesin);
+  if (viewMode.value === 'table') {
+    syncTablePositionForSort(150);
+  }
+});
+
 watch(viewMode, (newMode) => {
   if (newMode === 'table') {
-    labelStore.currentPage = Math.max(1, labelStore.totalPages);
-    scrollToLatestEntry();
+    syncTablePositionForSort();
   }
 });
 
@@ -6019,10 +6085,10 @@ function getOperatorFromTurunan(turunanVal, mesinVal, targetDateVal = null) {
   return op ? `${op.nama} (${op.kodeOperator})` : `OPERATOR ${opPrefix}`;
 }
 
-const isBlownMachine = (mesin) => {
+function isBlownMachine(mesin) {
   const m = String(mesin || '').trim().toUpperCase();
   return m.includes('BLOWN') || /^BF\d*$/i.test(m);
-};
+}
 
 const formatDateToDDMMYY = (dateStr) => {
   if (!dateStr) return '';
@@ -8995,35 +9061,127 @@ function parseTurunan(turunanStr) {
   return result;
 }
 
-function getNextBlownTurunan(prevTurunan = '', formulaKode = '') {
-  const parsed = parseTurunan(prevTurunan);
-  const sideLetter = (parsed.chartingan === 'B') ? 'B' : 'A';
-  let maxUrut = parsed.noUrut || 0;
+function parseBlownSideAndNumber(val = '') {
+  const clean = String(val || '').trim().toUpperCase();
+  const full = clean.match(/^([AB])(\d{1,4})$/);
+  if (full) {
+    return { side: full[1], num: parseInt(full[2], 10) };
+  }
+  if (clean === 'B') return { side: 'B', num: 0 };
+  if (clean === 'A') return { side: 'A', num: 0 };
+  return { side: 'A', num: 0 };
+}
 
-  const targetFormula = String(formulaKode || form?.kode || '').trim().toUpperCase();
-  if (targetFormula) {
-    const related = (labelStore.labels || []).filter(l => {
+function normalizeBlownDimKey(val) {
+  const num = parseFloat(String(val ?? '').trim());
+  return Number.isFinite(num) && num > 0 ? String(num) : '';
+}
+
+function parseBlownDateMs(dateStr) {
+  if (!dateStr) return null;
+  const iso = String(dateStr).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) {
+    return Date.UTC(parseInt(iso[1], 10), parseInt(iso[2], 10) - 1, parseInt(iso[3], 10));
+  }
+  const dt = new Date(dateStr);
+  if (!isNaN(dt.getTime())) {
+    return Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  }
+  return null;
+}
+
+const BLOWN_REPEAT_RESET_DAYS = 2;
+const MS_PER_DAY = 86400000;
+
+function getNextBlownTurunan(prevTurunan = '', spec = {}) {
+  const resolvedSpec = (spec && typeof spec === 'object') ? spec : { kode: spec };
+  const { side, num } = parseBlownSideAndNumber(prevTurunan);
+  const targetKode = String(resolvedSpec.kode ?? form?.kode ?? '').trim().toUpperCase();
+  const targetThick = normalizeBlownDimKey(resolvedSpec.thickness ?? form?.thickness);
+  const targetWidth = normalizeBlownDimKey(resolvedSpec.width ?? form?.width);
+  const targetDateMs = parseBlownDateMs(
+    resolvedSpec.tanggal ?? form?.tanggalManual ?? form?.tanggal ?? form?.tanggalShift
+  );
+
+  // Jika spek belum lengkap, mulai dari 001 (kecuali user sedang melanjutkan angka manual)
+  if (!targetKode || !targetThick || !targetWidth) {
+    const nextFallback = num > 0 ? num + 1 : 1;
+    return `${side}${String(nextFallback).padStart(3, '0')}`;
+  }
+
+  const related = (labelStore.labels || [])
+    .filter(l => {
       if (!l.turunan) return false;
       if (!isBlownMachine(l.mesin) && !/^BF\d+-/i.test(l.lot || '')) return false;
-      return String(l.kode || '').trim().toUpperCase() === targetFormula;
-    });
-    for (const l of related) {
+      if (String(l.kode || '').trim().toUpperCase() !== targetKode) return false;
+      if (normalizeBlownDimKey(l.thickness) !== targetThick) return false;
+      if (normalizeBlownDimKey(l.width) !== targetWidth) return false;
       const m = String(l.turunan).trim().toUpperCase().match(/^([AB])(\d{1,4})$/);
-      if (m) {
-        const n = parseInt(m[2], 10);
-        if (n > maxUrut) maxUrut = n;
+      if (!m) return false;
+      if (targetDateMs !== null) {
+        const lDateMs = parseBlownDateMs(l.tanggal || l.tanggalManual || l.tanggalShift || l.createdAt);
+        if (lDateMs !== null && lDateMs > targetDateMs) return false;
       }
+      return true;
+    })
+    .map(l => {
+      const m = String(l.turunan).trim().toUpperCase().match(/^([AB])(\d{1,4})$/);
+      const lDateMs = parseBlownDateMs(l.tanggal || l.tanggalManual || l.tanggalShift || l.createdAt);
+      const createdMs = l.createdAt ? (new Date(l.createdAt).getTime() || 0) : 0;
+      const numericId = typeof l.id === 'number' ? l.id : (parseInt(String(l.id || '').replace(/\D/g, ''), 10) || 0);
+      return {
+        seq: parseInt(m[2], 10),
+        dateMs: lDateMs,
+        createdMs,
+        numericId
+      };
+    })
+    .sort((a, b) => {
+      if (a.dateMs !== null && b.dateMs !== null && a.dateMs !== b.dateMs) return a.dateMs - b.dateMs;
+      if (a.createdMs !== b.createdMs) return a.createdMs - b.createdMs;
+      return a.numericId - b.numericId;
+    });
+
+  if (related.length === 0) {
+    return `${side}001`;
+  }
+
+  const latest = related[related.length - 1];
+  // Repeat order setelah jeda >= 2 hari reset ke 001 (sesuai pola Excel)
+  if (targetDateMs !== null && latest.dateMs !== null) {
+    const gapDays = (targetDateMs - latest.dateMs) / MS_PER_DAY;
+    if (gapDays >= BLOWN_REPEAT_RESET_DAYS) {
+      return `${side}001`;
     }
   }
 
-  const nextNo = maxUrut > 0 ? maxUrut + 1 : 1;
-  return `${sideLetter}${String(nextNo).padStart(3, '0')}`;
+  // Ambil max nomor urut pada run aktif terakhir (berhenti di jeda >= 2 hari atau reset manual ke 001)
+  let runMax = latest.seq;
+  let anchor = latest;
+  for (let i = related.length - 2; i >= 0; i--) {
+    const curr = related[i];
+    if (anchor.dateMs !== null && curr.dateMs !== null) {
+      const stepGapDays = (anchor.dateMs - curr.dateMs) / MS_PER_DAY;
+      if (stepGapDays >= BLOWN_REPEAT_RESET_DAYS) break;
+    }
+    if (anchor.seq === 1 && curr.seq > 1) break;
+    if (curr.seq > runMax) runMax = curr.seq;
+    anchor = curr;
+  }
+
+  const baseMax = num > 0 ? Math.max(runMax, num) : runMax;
+  return `${side}${String(baseMax + 1).padStart(3, '0')}`;
 }
 
 function getNextTurunan(prevTurunan, lot = '', forcePrefix = null, targetMesin = '') {
   const currentMesin = String(targetMesin || form?.mesin || '').toUpperCase();
   if (isBlownMachine(currentMesin)) {
-    return getNextBlownTurunan(prevTurunan, form?.kode);
+    return getNextBlownTurunan(prevTurunan, {
+      kode: form?.kode,
+      thickness: form?.thickness,
+      width: form?.width,
+      tanggal: form?.tanggalManual || form?.tanggal || form?.tanggalShift
+    });
   }
   const parsed = parseTurunan(prevTurunan);
   const chartingan = parsed.chartingan || 'A';
@@ -9566,12 +9724,17 @@ watch(() => [form.shift, form.tanggal, form.tanggalManual], () => {
   }
 });
 
-watch(() => form.kode, (newKode, oldKode) => {
-  if (!isEditing.value && !isDuplicating.value && isBlownMachine(form.mesin) && newKode !== oldKode) {
-    const parsed = parseTurunan(form.turunan);
-    const side = parsed.chartingan === 'B' ? 'B' : 'A';
-    form.turunan = getNextBlownTurunan(side, newKode);
-  }
+watch(() => [form.kode, form.thickness, form.width], (newVals, oldVals) => {
+  if (isEditing.value || isDuplicating.value || !isBlownMachine(form.mesin)) return;
+  const changed = newVals.some((v, idx) => String(v ?? '') !== String(oldVals?.[idx] ?? ''));
+  if (!changed) return;
+  const { side } = parseBlownSideAndNumber(form.turunan);
+  form.turunan = getNextBlownTurunan(side, {
+    kode: form.kode,
+    thickness: form.thickness,
+    width: form.width,
+    tanggal: form.tanggalManual || form.tanggal || form.tanggalShift
+  });
 });
 
 // Saat operator mengubah pilihan mesin di form modal, sesuaikan operator & turunan ke operator aktif shift mesin tersebut
@@ -9591,7 +9754,12 @@ watch(() => form.mesin, (newMesin, oldMesin) => {
         form.operator = '';
         form.kodeOperator = '';
         form.lot = buildBlownLotPrefix();
-        form.turunan = getNextBlownTurunan('', form.kode);
+        form.turunan = getNextBlownTurunan('', {
+          kode: form.kode,
+          thickness: form.thickness,
+          width: form.width,
+          tanggal: form.tanggalManual || form.tanggal || form.tanggalShift
+        });
       } else {
         const activeOp = getActiveShiftOperator(newMesin);
         if (activeOp) {
@@ -9797,7 +9965,12 @@ const openModal = async (item = -1) => {
       form.operator = '';
       form.kodeOperator = '';
       form.lot = buildBlownLotPrefix(currentShift.date);
-      form.turunan = getNextBlownTurunan('', form.kode);
+      form.turunan = getNextBlownTurunan('', {
+        kode: form.kode,
+        thickness: form.thickness,
+        width: form.width,
+        tanggal: currentShift.date
+      });
       lotSearchSource.value = 'WIP';
     } else {
       form.shift = currentShift.shiftCode;
@@ -10082,7 +10255,7 @@ const closeModal = () => {
       payload.isDataRoll = false;
       payload.originalRollId = null;
       await labelStore.addLabel(payload);
-      scrollToLatestEntry(300);
+      syncTablePositionForSort(300);
     }
   } catch (err) {
     console.error('Gagal menyimpan label:', err);
@@ -10144,7 +10317,12 @@ const duplicateData = (item) => {
     form.lot = (item.lot && /^BF\d+-\d{6}-[A-Z0-9]+$/i.test(String(item.lot).trim()))
       ? String(item.lot).trim().toUpperCase()
       : buildBlownLotPrefix(form.tanggal);
-    nextTurunanVal = getNextBlownTurunan(item.turunan, item.kode || form.kode);
+    nextTurunanVal = getNextBlownTurunan(item.turunan, {
+      kode: item.kode || form.kode,
+      thickness: item.thickness || form.thickness,
+      width: item.width || form.width,
+      tanggal: form.tanggalManual || form.tanggal || form.tanggalShift
+    });
     form.turunan = nextTurunanVal;
     lotSearchSource.value = 'WIP';
   } else {
@@ -10338,8 +10516,7 @@ onMounted(async () => {
     updateControlBarOffset();
     updateJenisKey();
     if (viewMode.value === 'table') {
-      labelStore.currentPage = Math.max(1, labelStore.totalPages);
-      scrollToLatestEntry(350);
+      syncTablePositionForSort(350);
     }
   });
   window.addEventListener('keydown', handleGlobalSearchShortcut);
@@ -10368,10 +10545,10 @@ const machineSheets = computed(() => {
 });
 
 const selectMachineSheet = (sheetId) => {
+  applyDefaultSortForMachine(sheetId);
   labelStore.filterMesin = sheetId;
   if (viewMode.value === 'table') {
-    labelStore.currentPage = Math.max(1, labelStore.totalPages);
-    scrollToLatestEntry(150);
+    syncTablePositionForSort(150);
   }
 };
 
