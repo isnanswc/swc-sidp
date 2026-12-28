@@ -6404,8 +6404,14 @@ const hierarchyTree = computed(() => {
       shiftItems.forEach(item => {
         let parentLot = (item.lot || 'TANPA-LOT').trim().toUpperCase();
         const turunan = (item.turunan || '').trim().toUpperCase();
+        const itemIsBlown = isBlownMachine(item.mesin) || /^BF\d+-/i.test(parentLot);
 
-        if (parentLot.includes('/')) {
+        if (itemIsBlown) {
+          const dashParts = parentLot.split('-').filter(Boolean);
+          if (dashParts.length >= 4 && /^[A-Z]\d{3,}$/.test(dashParts[dashParts.length - 1])) {
+            parentLot = dashParts.slice(0, -1).join('-');
+          }
+        } else if (parentLot.includes('/')) {
           // Jika item.lot mengandung slash '/', periksa apakah segmen terakhir adalah turunan (misal /A01 atau /01)
           if (turunan && turunan.includes('/')) {
             const slittingPart = turunan.split('/')[0].trim();
@@ -6429,14 +6435,15 @@ const hierarchyTree = computed(() => {
           }
         }
 
-        const sessionOrder = item._lotSessionOrder || 1;
-        const sessionPart = item._lotSessionPart || 1;
-        const totalSessions = item._lotTotalSessions || 1;
-        const lotGroupKey = totalSessions > 1 ? `${parentLot}__SESI_${sessionPart}_${sessionOrder}` : parentLot;
+        const sessionOrder = itemIsBlown ? 1 : (item._lotSessionOrder || 1);
+        const sessionPart = itemIsBlown ? 1 : (item._lotSessionPart || 1);
+        const totalSessions = itemIsBlown ? 1 : (item._lotTotalSessions || 1);
+        const lotGroupKey = (!itemIsBlown && totalSessions > 1) ? `${parentLot}__SESI_${sessionPart}_${sessionOrder}` : parentLot;
 
         if (!lotMap.has(lotGroupKey)) {
           lotMap.set(lotGroupKey, {
             pureLot: parentLot,
+            isBlown: itemIsBlown,
             sessionOrder,
             sessionPart,
             totalSessions,
@@ -6460,7 +6467,16 @@ const hierarchyTree = computed(() => {
         const pureLot = lotGroup.pureLot;
         const lotItems = lotGroup.items;
         // Group Level 4: Urutkan Turunan Berdasarkan No Urut Tarikan, Chartingan (Arm A/C), SubKode, dan ID
+        // Khusus BLOWN: urutkan berdasarkan Kode Formula dulu, lalu No Urut, Sisi (A/B), SubKode, ID
         const sortedTurunan = [...lotItems].sort((a, b) => {
+          if (lotGroup.isBlown) {
+            const kodeComp = String(a.kode || '').trim().toUpperCase().localeCompare(
+              String(b.kode || '').trim().toUpperCase(),
+              undefined,
+              { numeric: true, sensitivity: 'base' }
+            );
+            if (kodeComp !== 0) return kodeComp;
+          }
           const parsedA = parseTurunan(a.turunan);
           const parsedB = parseTurunan(b.turunan);
           if (parsedA.noUrut !== parsedB.noUrut) {
@@ -8876,6 +8892,20 @@ function parseTurunan(turunanStr) {
       noUrut: 1,
       numDigits: 3,
       hasChildLetter: false
+    };
+    turunanParseCache.set(str, result);
+    return result;
+  }
+
+  // 0b. Pola Khusus Mesin BLOWN: [A/B][3+ digit angka] (contoh: A001, B003, A012)
+  const matchBlownTurunan = str.match(/^([AB])(\d{3,})$/);
+  if (matchBlownTurunan) {
+    result = {
+      isBlown: true,
+      prefix: '',
+      chartingan: matchBlownTurunan[1].toUpperCase(),
+      noUrut: parseInt(matchBlownTurunan[2], 10),
+      numDigits: matchBlownTurunan[2].length
     };
     turunanParseCache.set(str, result);
     return result;

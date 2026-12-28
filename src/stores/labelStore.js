@@ -28,10 +28,21 @@ export function formatTurunanDisplay(turunan) {
   return str;
 }
 
+export function isBlownMachine(mesin, lot = '') {
+  const m = String(mesin || '').trim().toUpperCase();
+  if (m.includes('BLOWN') || /^BF\d*$/i.test(m)) return true;
+  return /^BF\d+-/i.test(String(lot || '').trim());
+}
+
 export function getOperatorCodeFromTurunan(turunan, mesin = '') {
   if (!turunan) return '';
   const str = String(turunan).trim().toUpperCase();
   const m = String(mesin || '').trim().toUpperCase();
+
+  // 0. Format Blown: A001 / B003 (huruf awal adalah sisi A/B, bukan kode operator)
+  if (isBlownMachine(m)) {
+    return '';
+  }
 
   // 1. Kasus Compound (ada slash '/' atau spasi)
   if (str.includes('/') || str.includes(' ')) {
@@ -93,14 +104,27 @@ export function computeLabelSortKeys(item, defaultMesin = 'SLITTING') {
   if (!item) return {};
   const lot = String(item.lot || '').toUpperCase();
   const parts = lot.split('/');
+  const mesin = String(item.mesin || item.machineName || defaultMesin).toUpperCase();
+  const blown = isBlownMachine(mesin, lot);
 
   let t = String(item.turunan || '').toUpperCase();
   if (!t && parts.length >= 2) {
     t = parts[parts.length - 1].toUpperCase();
   }
 
-  const cleanParent = extractCleanParentLot(lot, t);
-  const baseLot = (cleanParent || (parts.length >= 3 ? parts.slice(0, -1).join('/') : lot)).toUpperCase();
+  let baseLot = '';
+  if (blown) {
+    const dashParts = lot.split('-').filter(Boolean);
+    if (dashParts.length >= 4 && /^[A-Z]\d{3,}$/.test(dashParts[dashParts.length - 1])) {
+      baseLot = dashParts.slice(0, -1).join('-');
+      if (!t) t = dashParts[dashParts.length - 1];
+    } else {
+      baseLot = lot.trim();
+    }
+  } else {
+    const cleanParent = extractCleanParentLot(lot, t);
+    baseLot = (cleanParent || (parts.length >= 3 ? parts.slice(0, -1).join('/') : lot)).toUpperCase();
+  }
 
   // Jika compound (ada slash atau spasi), gunakan bagian child/rewind untuk penomoran urut
   let sortToken = t;
@@ -117,8 +141,8 @@ export function computeLabelSortKeys(item, defaultMesin = 'SLITTING') {
   const turunanExtra = match ? match[3] || '' : '';
 
   const dateStr = String(item.tanggalFormatted || item.tanggal || '');
-  const mesin = String(item.mesin || item.machineName || defaultMesin).toUpperCase();
   const spkStr = String(item.spk || '').toUpperCase();
+  const kodeStr = String(item.kode || '').trim().toUpperCase();
   const packPrefix = String(item.kodePack || '').toUpperCase();
   const rawSub = String(item.subKode || item.packing || '').trim();
   const subNum = parseInt(rawSub, 10);
@@ -152,7 +176,9 @@ export function computeLabelSortKeys(item, defaultMesin = 'SLITTING') {
     _shiftNum: shiftNum,
     _shiftStr: shiftStr,
     _mesin: mesin,
+    _isBlown: blown,
     _spk: spkStr,
+    _kode: kodeStr,
     _baseLot: baseLot,
     _turunanNum: turunanNum,
     _turunanPrefix: turunanPrefix,
@@ -183,8 +209,15 @@ export function assignLotSessionAnchors(items) {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (!item) continue;
-    if (item._turunanNum === undefined || item._baseLot === undefined || item._widthNum === undefined) {
+    if (item._turunanNum === undefined || item._baseLot === undefined || item._widthNum === undefined || item._isBlown === undefined) {
       Object.assign(item, computeLabelSortKeys(item, item.mesin || item.machineName || 'SLITTING'));
+    }
+    // Khusus mesin BLOWN tidak memakai aturan sesi seperti Slitting/Rewind
+    if (item._isBlown || isBlownMachine(item._mesin, item.lot)) {
+      item._lotSessionOrder = 1;
+      item._lotSessionPart = 1;
+      item._lotTotalSessions = 1;
+      continue;
     }
     const bucketKey = `${item._dateStr || ''}__${item._shiftNum ?? 99}__${item._shiftStr || ''}__${item._mesin || 'SLITTING'}`;
     let bucket = shiftBuckets.get(bucketKey);
@@ -404,6 +437,45 @@ export function compareHierarkiLabel(a, b, sortOrder = 'asc') {
   const machComp = machA.localeCompare(machB);
   if (machComp !== 0) {
     return sortOrder === 'desc' ? -machComp : machComp;
+  }
+
+  // Khusus Mesin BLOWN: tidak ada aturan sesi; urutkan per Lot -> Kode Formula -> No Urut -> Sisi (A/B) -> Kode Pack -> Waktu -> ID
+  const isBlownA = a._isBlown !== undefined ? a._isBlown : isBlownMachine(machA, a.lot);
+  const isBlownB = b._isBlown !== undefined ? b._isBlown : isBlownMachine(machB, b.lot);
+  if (isBlownA && isBlownB) {
+    if (a._turunanNum === undefined || a._kode === undefined) {
+      Object.assign(a, computeLabelSortKeys(a, machA));
+    }
+    if (b._turunanNum === undefined || b._kode === undefined) {
+      Object.assign(b, computeLabelSortKeys(b, machB));
+    }
+
+    let bCmp = String(a._baseLot || '').localeCompare(String(b._baseLot || ''), undefined, { numeric: true, sensitivity: 'base' });
+    if (bCmp === 0) {
+      bCmp = String(a._kode || '').localeCompare(String(b._kode || ''), undefined, { numeric: true, sensitivity: 'base' });
+    }
+    if (bCmp === 0 && a._turunanNum !== b._turunanNum) {
+      bCmp = a._turunanNum - b._turunanNum;
+    }
+    if (bCmp === 0 && a._turunanPrefix !== b._turunanPrefix) {
+      bCmp = String(a._turunanPrefix || '').localeCompare(String(b._turunanPrefix || ''));
+    }
+    if (bCmp === 0 && a._turunanExtra !== b._turunanExtra) {
+      bCmp = String(a._turunanExtra || '').localeCompare(String(b._turunanExtra || ''));
+    }
+    if (bCmp === 0 && a._subNum !== b._subNum) {
+      bCmp = a._subNum - b._subNum;
+    }
+    if (bCmp === 0 && a._packKey !== b._packKey) {
+      bCmp = String(a._packKey || '').localeCompare(String(b._packKey || ''));
+    }
+    if (bCmp === 0 && a._createdTime !== b._createdTime) {
+      bCmp = (a._createdTime || 0) - (b._createdTime || 0);
+    }
+    if (bCmp === 0) {
+      bCmp = (a._numericId || 0) - (b._numericId || 0);
+    }
+    return sortOrder === 'desc' ? -bCmp : bCmp;
   }
 
   // 4. Urutan Sesi Pengerjaan Jumbo Roll (Contiguous Lot Session)
