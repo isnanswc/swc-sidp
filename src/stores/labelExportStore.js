@@ -1,6 +1,274 @@
 import { defineStore } from 'pinia';
 import { db, saveSetting, getSetting } from '@/db';
 import { markTableDirty, pushLocalToSupabase } from '@/services/syncService';
+import { isMachineMatch, useConfigStore } from '@/stores/configStore';
+import { isBlownMachine } from '@/stores/labelStore';
+
+const MACHINE_ALIAS_MAP = {
+  SLT: 'SLITTING',
+  REW: 'REWIND',
+  CST: 'CASTING',
+  MET: 'METALIZE',
+  MTL: 'METALIZE'
+};
+
+export function normalizeCodePackToken(val) {
+  return String(val || '').toUpperCase().replace(/[\s-]/g, '');
+}
+
+export function getLabelFullCodePack(label) {
+  if (!label) return '';
+  const combined = `${label.kodePack || ''}${label.subKode || ''}`.trim().toUpperCase();
+  return combined || String(label.noPack || '').trim().toUpperCase();
+}
+
+export function extractKodePackPrefix(kodePack) {
+  const match = String(kodePack || '').trim().toUpperCase().match(/^([A-Z0-9]*?)3B\d{4}$/);
+  return match ? match[1] : null;
+}
+
+export function getExpectedPrefixForMesin(mesinName, mesinList = []) {
+  const target = String(mesinName || '').trim().toUpperCase();
+  if (!target) return '';
+  const matched = mesinList.find(m => String(m.nama || '').trim().toUpperCase() === target);
+  if (matched && matched.praKodePack !== undefined && matched.praKodePack !== null && matched.praKodePack !== '') {
+    return String(matched.praKodePack).trim().toUpperCase();
+  }
+  if (target === 'REWIND') return 'R';
+  if (target === 'SML') return 'S';
+  return '';
+}
+
+export function resolveLabelMesin(label, mesinList = []) {
+  if (!label) return '';
+  const rawMesin = String(label.mesin || '').trim().toUpperCase();
+  if (rawMesin) return rawMesin;
+  if (isBlownMachine('', label.lot)) return 'BLOWN';
+
+  const prefix = extractKodePackPrefix(label.kodePack);
+  if (prefix) {
+    const matched = mesinList.find(m => String(m.praKodePack || '').trim().toUpperCase() === prefix);
+    if (matched && matched.nama) return String(matched.nama).trim().toUpperCase();
+    if (prefix === 'R') return 'REWIND';
+    if (prefix === 'S') return 'SML';
+  }
+  return '';
+}
+
+export function matchesMesinFilter(label, targetMesin, mesinList = []) {
+  const target = String(targetMesin || 'ALL').trim().toUpperCase();
+  if (!target || target === 'ALL') return true;
+
+  const targetIsBlown = isBlownMachine(target);
+  const labelIsBlown = isBlownMachine(label?.mesin, label?.lot);
+  if (targetIsBlown) return labelIsBlown;
+  if (labelIsBlown) return false;
+
+  const rawMesin = String(label?.mesin || '').trim().toUpperCase();
+  if (rawMesin) {
+    if (rawMesin === target || isMachineMatch(rawMesin, target)) return true;
+    const rawPrefix = rawMesin.replace(/\d+$/, '');
+    if (MACHINE_ALIAS_MAP[rawPrefix] === target) return true;
+    return false;
+  }
+
+  const labelPrefix = extractKodePackPrefix(label?.kodePack);
+  if (labelPrefix !== null) {
+    return labelPrefix === getExpectedPrefixForMesin(target, mesinList);
+  }
+  return false;
+}
+
+export function parseCodePackQuery(query) {
+  const clean = normalizeCodePackToken(query);
+  if (!clean) return { type: 'empty', clean: '' };
+
+  if (/^\d{1,4}$/.test(clean)) {
+    const padded = clean.padStart(4, '0');
+    return {
+      type: 'subkode',
+      clean,
+      variants: clean === padded ? [clean] : [clean, padded]
+    };
+  }
+
+  const fullMatch = clean.match(/^([A-Z0-9]*3B\d{4})([A-Z0-9]+)$/);
+  if (fullMatch) {
+    return {
+      type: 'fullpack',
+      clean,
+      kodePackPart: fullMatch[1],
+      subKodePart: fullMatch[2]
+    };
+  }
+
+  if (/^[A-Z0-9]*3B\d{4}$/.test(clean)) {
+    return { type: 'kodepack_only', clean };
+  }
+
+  const customFullMatch = clean.match(/^(.+?)(\d{4})$/);
+  if (customFullMatch) {
+    return {
+      type: 'custom_fullpack',
+      clean,
+      kodePackPart: customFullMatch[1],
+      subKodePart: customFullMatch[2]
+    };
+  }
+
+  return { type: 'other', clean };
+}
+
+function getStatusPriority(status) {
+  const s = String(status || '').trim().toUpperCase();
+  if (s === 'PASS' || s === 'OK') return 0;
+  if (s === 'HOLD') return 2;
+  if (s === 'REJECT') return 3;
+  return 1;
+}
+
+export function sortLabelCandidates(list) {
+  return [...list].sort((a, b) => {
+    const prioDiff = getStatusPriority(a.status) - getStatusPriority(b.status);
+    if (prioDiff !== 0) return prioDiff;
+    return (Number(b.id) || 0) - (Number(a.id) || 0);
+  });
+}
+
+export function mapCandidateSummary(label, mesinList = []) {
+  return {
+    id: label.id,
+    codePack: getLabelFullCodePack(label),
+    kodePack: String(label.kodePack || '').trim().toUpperCase(),
+    subKode: String(label.subKode || '').trim().toUpperCase(),
+    mesin: resolveLabelMesin(label, mesinList),
+    status: String(label.status || '').trim().toUpperCase(),
+    lot: `${label.lot || ''}${label.turunan || ''}`,
+    turunan: label.turunan || '',
+    spk: label.spk || '',
+    jenis: label.jenis || '',
+    kode: label.kode || '',
+    spec: `${label.thickness || ''}mc × ${label.width || ''}mm × ${label.length || ''}m`,
+    netto: label.netto || '',
+    keterangan: label.keterangan || ''
+  };
+}
+
+export function mapStandardLabelToExport(matched, fallbackCodePack = '', mesinList = []) {
+  const jenis = (matched.jenis || 'VMCPP').toUpperCase();
+  const kodeFormula = (matched.kode || matched.kodeFormula || '').toUpperCase();
+  const thickness = parseFloat(matched.thickness) || 0;
+  const width = parseFloat(matched.width) || 0;
+  const length = parseFloat(matched.length || matched.meter) || 0;
+  const treatment = (matched.treatment || 'INSIDE').toUpperCase();
+
+  // Aturan: JOIN di Label Export = JOIN METER di Label Biasa (matched.meter)
+  const joinMeter = matched.meter !== undefined && matched.meter !== null && String(matched.meter) !== ''
+    ? String(matched.meter).trim()
+    : (matched.joint && parseInt(matched.joint, 10) > 0 ? String(matched.meter || '0') : '0');
+
+  const fullCodePack = getLabelFullCodePack(matched) || fallbackCodePack;
+  const calculatedNetto = calculateExportNetto(thickness, width, length, jenis);
+
+  // Ikuti diameter & berat core asal dari Label Biasa; fallback mengikuti konvensi labelStore/LabelView.
+  const rawDiameter = Number(matched.diameterCore);
+  const rawPaperCore = parseFloat(matched.paperCore);
+  const resolvedDiameter = (rawDiameter === 3 || rawDiameter === 6)
+    ? rawDiameter
+    : (rawPaperCore > 0 && rawPaperCore < 4.5 ? 3 : 6);
+  const calculatedCore = (!isNaN(rawPaperCore) && rawPaperCore > 0)
+    ? String(matched.paperCore)
+    : calculateExportCore(width, resolvedDiameter);
+
+  return {
+    sourceId: matched.id,
+    sourceCodePack: fullCodePack,
+    sourceMesin: resolveLabelMesin(matched, mesinList),
+    sourceStatus: String(matched.status || '').trim().toUpperCase(),
+    sourceLot: matched.lot ? `${matched.lot}${matched.turunan || ''}` : '',
+    sourceTurunan: matched.turunan || '',
+    sourceKeterangan: matched.keterangan || '',
+    codePack: fullCodePack,
+    nomorOk: '',
+    jenis,
+    jenisDisplay: formatJenisDisplay(jenis),
+    kodeFormula,
+    type: formatExportType(kodeFormula, thickness),
+    thickness,
+    width,
+    length,
+    treatment,
+    netto: matched.netto || calculatedNetto,
+    core: calculatedCore,
+    diameterCore: resolvedDiameter,
+    join: joinMeter || '0',
+    spk: matched.spk || ''
+  };
+}
+
+async function querySubKodeExact(variants, rawClean) {
+  const byId = new Map();
+  const strMatches = await db.labels.where('subKode').anyOfIgnoreCase(variants).toArray();
+  for (const label of strMatches) byId.set(label.id, label);
+
+  if (/^\d+$/.test(rawClean)) {
+    const numericVal = parseInt(rawClean, 10);
+    if (!isNaN(numericVal)) {
+      const numMatches = await db.labels.where('subKode').equals(numericVal).toArray();
+      for (const label of numMatches) byId.set(label.id, label);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export function filterAndClassifyCandidates(rawMatches, parsed, options = {}) {
+  const mesin = options.mesin || 'ALL';
+  const mesinList = options.mesinList || [];
+
+  const exactMatches = rawMatches.filter(label => {
+    if (!matchesMesinFilter(label, mesin, mesinList)) return false;
+
+    if (parsed.type === 'subkode') {
+      const subNorm = normalizeCodePackToken(label.subKode);
+      return parsed.variants.includes(subNorm) || (subNorm !== '' && subNorm.padStart(4, '0') === parsed.clean.padStart(4, '0'));
+    }
+
+    if (parsed.type === 'kodepack_only') {
+      return normalizeCodePackToken(label.kodePack) === parsed.clean;
+    }
+
+    if (parsed.type === 'fullpack' || parsed.type === 'custom_fullpack') {
+      return normalizeCodePackToken(getLabelFullCodePack(label)) === parsed.clean;
+    }
+
+    const fullNorm = normalizeCodePackToken(getLabelFullCodePack(label));
+    return (
+      fullNorm === parsed.clean ||
+      normalizeCodePackToken(label.kodePack) === parsed.clean ||
+      normalizeCodePackToken(label.noPack) === parsed.clean ||
+      normalizeCodePackToken(label.subKode) === parsed.clean
+    );
+  });
+
+  const sorted = sortLabelCandidates(exactMatches);
+  if (sorted.length === 0) {
+    return { status: 'not_found', item: null, candidates: [], totalMatches: 0 };
+  }
+  if (sorted.length === 1) {
+    return {
+      status: 'found',
+      item: mapStandardLabelToExport(sorted[0], parsed.clean, mesinList),
+      candidates: [mapCandidateSummary(sorted[0], mesinList)],
+      totalMatches: 1
+    };
+  }
+  return {
+    status: 'multiple',
+    item: null,
+    candidates: sorted.slice(0, 30).map(l => mapCandidateSummary(l, mesinList)),
+    totalMatches: sorted.length
+  };
+}
 
 export function formatJenisDisplay(jenis) {
   if (!jenis) return 'MET CPP FILM';
@@ -243,131 +511,147 @@ export const useLabelExportStore = defineStore('labelExportStore', {
     },
 
     /**
-     * Cari kecocokan data dari Manajemen Label Biasa berdasarkan Code Pack
-     * MURNI READ-ONLY: Tidak mengubah atau menghapus data label biasa!
-     * DIOPTIMASI: Menggunakan Dexie Indexing & batch search agar tidak freeze/lag.
+     * Ambil satu data Label Biasa berdasarkan Dexie ID (dipakai saat user klik saran/kandidat).
+     * MURNI READ-ONLY: Tidak mengubah data label biasa.
      */
-    async lookupStandardLabel(codePackQuery) {
-      if (!codePackQuery) return null;
-      const clean = String(codePackQuery).trim().toUpperCase();
-      if (!clean) return null;
-
+    async lookupStandardLabelById(sourceId) {
+      if (sourceId === null || sourceId === undefined || !db.labels) return null;
       try {
-        if (!db.labels) return null;
-
-        // 1. FAST PATH: Cari langsung via Index Dexie (kodePack / subKode)
-        let matched = await db.labels.where('kodePack').equalsIgnoreCase(clean).first();
-
-        // 2. Jika belum ketemu, cari di recent 1000 data label untuk pencocokan gabungan kodePack + subKode
-        if (!matched) {
-          const recentLabels = await db.labels.orderBy('id').reverse().limit(1000).toArray();
-          matched = recentLabels.find(l => {
-            const fullPack = `${l.kodePack || ''}${l.subKode || ''}`.toUpperCase();
-            return fullPack && (fullPack === clean || fullPack.replace(/[\s-]/g, '') === clean.replace(/[\s-]/g, ''));
-          });
-
-          if (!matched) {
-            matched = recentLabels.find(l => {
-              const p = String(l.kodePack || l.noPack || '').toUpperCase();
-              return p && (p === clean || p.replace(/[\s-]/g, '') === clean.replace(/[\s-]/g, ''));
-            });
-          }
-
-          if (!matched && clean.length >= 4) {
-            matched = recentLabels.find(l => {
-              const fullPack = `${l.kodePack || ''}${l.subKode || ''}`.toUpperCase();
-              return fullPack.includes(clean);
-            });
-          }
-        }
-
+        const numericId = typeof sourceId === 'string' && /^\d+$/.test(sourceId)
+          ? parseInt(sourceId, 10)
+          : sourceId;
+        const matched = await db.labels.get(numericId);
         if (!matched) return null;
-
-        // Petakan data ke format Label Export
-        const jenis = (matched.jenis || 'VMCPP').toUpperCase();
-        const kodeFormula = (matched.kode || matched.kodeFormula || '').toUpperCase();
-        const thickness = parseFloat(matched.thickness) || 0;
-        const width = parseFloat(matched.width) || 0;
-        const length = parseFloat(matched.length || matched.meter) || 0;
-        const treatment = (matched.treatment || 'INSIDE').toUpperCase();
-        
-        // Aturan: JOIN di Label Export = JOIN METER di Label Biasa (matched.meter)
-        const joinMeter = matched.meter !== undefined && matched.meter !== null && String(matched.meter) !== '' 
-          ? String(matched.meter).trim() 
-          : (matched.joint && parseInt(matched.joint, 10) > 0 ? String(matched.meter || '0') : '0');
-
-        const fullCodePack = `${matched.kodePack || ''}${matched.subKode || ''}`.trim() || matched.noPack || clean;
-        const nomorOk = ''; // Sesuai permintaan: kosongkan Nomor OK saat tarik data
-
-        const calculatedNetto = calculateExportNetto(thickness, width, length, jenis);
-        
-        // Ikuti diameter & berat core asal dari Label Biasa; fallback mengikuti konvensi labelStore/LabelView.
-        const rawDiameter = Number(matched.diameterCore);
-        const rawPaperCore = parseFloat(matched.paperCore);
-        const resolvedDiameter = (rawDiameter === 3 || rawDiameter === 6)
-          ? rawDiameter
-          : (rawPaperCore > 0 && rawPaperCore < 4.5 ? 3 : 6);
-        const calculatedCore = (!isNaN(rawPaperCore) && rawPaperCore > 0)
-          ? String(matched.paperCore)
-          : calculateExportCore(width, resolvedDiameter);
-
-        return {
-          sourceId: matched.id,
-          sourceLot: matched.lot ? `${matched.lot}${matched.turunan || ''}` : '',
-          codePack: fullCodePack,
-          nomorOk: nomorOk,
-          jenis,
-          jenisDisplay: formatJenisDisplay(jenis),
-          kodeFormula,
-          type: formatExportType(kodeFormula, thickness),
-          thickness,
-          width,
-          length,
-          treatment,
-          netto: matched.netto || calculatedNetto,
-          core: calculatedCore,
-          diameterCore: resolvedDiameter,
-          join: joinMeter || '0',
-          spk: matched.spk || ''
-        };
+        const configStore = useConfigStore();
+        return mapStandardLabelToExport(matched, '', configStore.mesinList || []);
       } catch (err) {
-        console.error('Error looking up standard label:', err);
+        console.error('Error looking up standard label by id:', err);
         return null;
       }
     },
 
     /**
-     * Dapatkan daftar saran Code Pack dari Manajemen Label Biasa untuk auto-suggest
-     * DIOPTIMASI: Batasi pembacaan memori ke 500 roll terbaru dan batasi saran max 8 item
+     * Cari kandidat Label Biasa dengan pencocokan eksak terindeks & filter mesin.
+     * Tidak lagi memakai fallback `includes()` lintas prefix/mesin.
      */
-    async getStandardLabelSuggestions(query) {
-      if (!query || query.length < 2) return [];
-      const q = String(query).trim().toUpperCase();
+    async searchStandardLabelCandidates(codePackQuery, options = {}) {
+      const parsed = parseCodePackQuery(codePackQuery);
+      if (parsed.type === 'empty') {
+        return { status: 'not_found', item: null, candidates: [], totalMatches: 0 };
+      }
+
+      try {
+        if (!db.labels) {
+          return { status: 'not_found', item: null, candidates: [], totalMatches: 0 };
+        }
+
+        const configStore = useConfigStore();
+        const mesinList = options.mesinList || configStore.mesinList || [];
+        let rawMatches = [];
+
+        if (parsed.type === 'subkode') {
+          rawMatches = await querySubKodeExact(parsed.variants, parsed.clean);
+        } else if (parsed.type === 'fullpack') {
+          rawMatches = await db.labels.where('kodePack').equalsIgnoreCase(parsed.kodePackPart).toArray();
+        } else if (parsed.type === 'kodepack_only') {
+          rawMatches = await db.labels.where('kodePack').equalsIgnoreCase(parsed.clean).toArray();
+        } else if (parsed.type === 'custom_fullpack') {
+          const byId = new Map();
+          const byKodePack = await db.labels.where('kodePack').equalsIgnoreCase(parsed.kodePackPart).toArray();
+          for (const label of byKodePack) byId.set(label.id, label);
+          const bySubKode = await querySubKodeExact([parsed.subKodePart], parsed.subKodePart);
+          for (const label of bySubKode) byId.set(label.id, label);
+          rawMatches = Array.from(byId.values());
+        } else {
+          const byId = new Map();
+          const [byKodePack, byNoPack, bySubKode] = await Promise.all([
+            db.labels.where('kodePack').equalsIgnoreCase(parsed.clean).toArray(),
+            db.labels.where('noPack').equalsIgnoreCase(parsed.clean).toArray(),
+            querySubKodeExact([parsed.clean], parsed.clean)
+          ]);
+          for (const label of [...byKodePack, ...byNoPack, ...bySubKode]) {
+            byId.set(label.id, label);
+          }
+          rawMatches = Array.from(byId.values());
+        }
+
+        return filterAndClassifyCandidates(rawMatches, parsed, {
+          mesin: options.mesin || 'ALL',
+          mesinList
+        });
+      } catch (err) {
+        console.error('Error searching standard label candidates:', err);
+        throw err;
+      }
+    },
+
+    async lookupStandardLabel(codePackQuery, options = {}) {
+      const result = await this.searchStandardLabelCandidates(codePackQuery, options);
+      return result.status === 'found' ? result.item : null;
+    },
+
+    /**
+     * Dapatkan daftar saran Code Pack dari Manajemen Label Biasa untuk auto-suggest.
+     * Deduplikasi per ID agar roll dengan nomor sama di mesin berbeda tetap terlihat jelas.
+     */
+    async getStandardLabelSuggestions(query, options = {}) {
+      const parsed = parseCodePackQuery(query);
+      if (parsed.type === 'empty' || parsed.clean.length < 2) return [];
 
       try {
         if (!db.labels) return [];
-        // Ambil dari 500 label terbaru agar responsif dan instan
-        const list = await db.labels.orderBy('id').reverse().limit(500).toArray();
-        const suggestions = [];
-        const seen = new Set();
+        const configStore = useConfigStore();
+        const mesinList = options.mesinList || configStore.mesinList || [];
+        const mesin = options.mesin || 'ALL';
+        const byId = new Map();
 
-        for (const l of list) {
-          const fullPack = `${l.kodePack || ''}${l.subKode || ''}`.toUpperCase().trim();
-          if (fullPack && fullPack.includes(q) && !seen.has(fullPack)) {
-            seen.add(fullPack);
-            suggestions.push({
-              codePack: fullPack,
-              lot: `${l.lot || ''}${l.turunan || ''}`,
-              spk: l.spk || '',
-              jenis: l.jenis || '',
-              kode: l.kode || '',
-              spec: `${l.thickness || ''}mc x ${l.width || ''}mm x ${l.length || ''}m`
-            });
-            if (suggestions.length >= 8) break;
+        if (parsed.type === 'subkode') {
+          const exactSub = await querySubKodeExact(parsed.variants, parsed.clean);
+          for (const label of exactSub) byId.set(label.id, label);
+
+          if (parsed.clean.length < 4) {
+            const prefixSub = await db.labels.where('subKode').startsWithIgnoreCase(parsed.clean).limit(200).toArray();
+            for (const label of prefixSub) byId.set(label.id, label);
+            const padded = parsed.clean.padStart(4, '0');
+            if (padded !== parsed.clean) {
+              const prefixZero = await db.labels.where('subKode').startsWithIgnoreCase(padded).limit(100).toArray();
+              for (const label of prefixZero) byId.set(label.id, label);
+            }
+          }
+        } else if (parsed.type === 'fullpack' || parsed.type === 'kodepack_only') {
+          const kodePackKey = parsed.kodePackPart || parsed.clean;
+          const byKodePack = await db.labels.where('kodePack').equalsIgnoreCase(kodePackKey).toArray();
+          for (const label of byKodePack) {
+            if (normalizeCodePackToken(getLabelFullCodePack(label)).startsWith(parsed.clean)) {
+              byId.set(label.id, label);
+            }
+          }
+        } else if (parsed.type === 'custom_fullpack') {
+          const byKodePack = await db.labels.where('kodePack').equalsIgnoreCase(parsed.kodePackPart).toArray();
+          const bySubKode = await db.labels.where('subKode').startsWithIgnoreCase(parsed.subKodePart).limit(200).toArray();
+          for (const label of [...byKodePack, ...bySubKode]) {
+            if (normalizeCodePackToken(getLabelFullCodePack(label)).startsWith(parsed.clean)) {
+              byId.set(label.id, label);
+            }
+          }
+        } else {
+          const [byKodePack, bySubKode] = await Promise.all([
+            db.labels.where('kodePack').startsWithIgnoreCase(parsed.clean).limit(150).toArray(),
+            db.labels.where('subKode').startsWithIgnoreCase(parsed.clean).limit(150).toArray()
+          ]);
+          for (const label of [...byKodePack, ...bySubKode]) {
+            byId.set(label.id, label);
           }
         }
-        return suggestions;
+
+        const filtered = Array.from(byId.values()).filter(label =>
+          matchesMesinFilter(label, mesin, mesinList)
+        );
+        return sortLabelCandidates(filtered)
+          .slice(0, 12)
+          .map(label => mapCandidateSummary(label, mesinList));
       } catch (err) {
+        console.error('Error getting standard label suggestions:', err);
         return [];
       }
     },

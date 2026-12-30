@@ -48,66 +48,169 @@
               <span class="text-[9.5px] font-semibold text-blue-600">Jembatan Label Biasa</span>
             </div>
 
-            <!-- Code Pack Input & Lookup -->
-            <div class="relative">
-              <label class="block font-bold text-blue-950 mb-1 text-[11px]">
-                Code Pack / Roll ID <span class="text-red-500">*</span>
-              </label>
-              <div class="flex gap-1.5">
-                <div class="relative flex-1">
-                  <input
-                    v-model="form.codePack"
-                    @input="handleCodePackInput"
-                    @focus="showSuggestions = true"
-                    required
-                    placeholder="Ketik Code Pack (contoh: 3B10261537)"
-                    class="w-full px-3 py-1.5 text-xs font-mono font-bold uppercase rounded-lg border border-blue-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-white outline-none shadow-2xs"
-                  />
-                  <!-- Clear button -->
-                  <button
-                    v-if="form.codePack"
-                    type="button"
-                    @click="form.codePack = ''; lookupResult = null"
-                    class="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700 text-xs font-bold"
+            <!-- Mesin Asal & Code Pack Lookup -->
+            <div class="relative space-y-2">
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <div class="sm:col-span-4">
+                  <label class="block font-bold text-blue-950 mb-1 text-[11px]">
+                    Mesin Asal
+                  </label>
+                  <select
+                    v-model="selectedMesinFilter"
+                    @change="handleMesinFilterChange"
+                    class="w-full px-2.5 py-1.5 text-xs font-bold rounded-lg border border-blue-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-white outline-none"
                   >
-                    ✕
-                  </button>
+                    <option
+                      v-for="opt in mesinFilterOptions"
+                      :key="opt.value"
+                      :value="opt.value"
+                    >
+                      {{ opt.label }}
+                    </option>
+                  </select>
                 </div>
 
-                <button
-                  type="button"
-                  @click="triggerManualLookup"
-                  :disabled="isSearching || !form.codePack"
-                  class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold rounded-lg text-xs shadow-xs flex items-center gap-1 shrink-0 cursor-pointer transition-all"
-                  title="Cari dan tarik data otomatis dari Manajemen Label Biasa"
-                >
-                  <span v-if="!isSearching">⚡ Tarik Data</span>
-                  <span v-else class="animate-spin">⏳</span>
-                </button>
+                <div class="sm:col-span-8">
+                  <label class="block font-bold text-blue-950 mb-1 text-[11px]">
+                    Code Pack / Roll ID <span class="text-red-500">*</span>
+                  </label>
+                  <div class="flex gap-1.5">
+                    <div class="relative flex-1">
+                      <input
+                        v-model="form.codePack"
+                        @input="handleCodePackInput"
+                        @focus="showSuggestions = suggestions.length > 0"
+                        required
+                        placeholder="Nomor/Code Pack (mis. 1200 atau 3B10261200)"
+                        class="w-full px-3 py-1.5 pr-7 text-xs font-mono font-bold uppercase rounded-lg border border-blue-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-white outline-none"
+                      />
+                      <button
+                        v-if="form.codePack"
+                        type="button"
+                        @click="clearCodePackLookup"
+                        class="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700 text-xs font-bold cursor-pointer"
+                        title="Hapus input Code Pack"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      @click="triggerManualLookup"
+                      :disabled="isSearching || !form.codePack"
+                      class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold rounded-lg text-xs flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                      title="Cari dan tarik data otomatis dari Manajemen Label Biasa"
+                    >
+                      <span v-if="!isSearching">Tarik Data</span>
+                      <span v-else class="animate-spin">⏳</span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <!-- Auto-suggestions Dropdown from Standard Labels -->
               <div
                 v-if="showSuggestions && suggestions.length > 0"
-                class="absolute left-0 right-0 top-full mt-1 bg-white border border-blue-200 rounded-xl shadow-xl z-20 overflow-hidden divide-y divide-slate-100 max-h-48 overflow-y-auto"
+                class="bg-white border border-blue-200 rounded-lg shadow-lg z-20 overflow-hidden divide-y divide-slate-100 max-h-60 overflow-y-auto"
               >
-                <div class="px-2.5 py-1 bg-blue-50/70 text-[9.5px] font-bold text-blue-800 flex justify-between">
-                  <span>💡 Saran dari Manajemen Label Biasa</span>
-                  <button type="button" @click="showSuggestions = false" class="text-slate-400 hover:text-slate-700">Tutup</button>
+                <div class="px-2.5 py-1.5 bg-blue-50 text-[10px] font-bold text-blue-900 flex justify-between items-center">
+                  <span>Saran dari Label Biasa ({{ selectedMesinFilter === 'ALL' ? 'Semua Mesin' : selectedMesinFilter }})</span>
+                  <button type="button" @click="showSuggestions = false" class="text-slate-500 hover:text-slate-800 cursor-pointer">Tutup</button>
                 </div>
                 <div
-                  v-for="(sug, sIdx) in suggestions"
-                  :key="sIdx"
+                  v-for="sug in suggestions"
+                  :key="sug.id"
                   @click="selectSuggestion(sug)"
-                  class="p-2 hover:bg-blue-50 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+                  :class="[
+                    'p-2 cursor-pointer flex items-start justify-between gap-2 transition-colors border-l-4',
+                    getCandidateRowClass(sug.status)
+                  ]"
                 >
-                  <div>
-                    <div class="font-mono font-bold text-blue-900 text-[11px]">{{ sug.codePack }}</div>
-                    <div class="text-[9.5px] text-slate-500">Lot: {{ sug.lot }} | {{ sug.spec }}</div>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-bold uppercase tracking-wide">
+                        {{ sug.mesin || 'TANPA MESIN' }}
+                      </span>
+                      <span class="font-mono font-bold text-blue-950 text-[11px]">
+                        <span class="text-slate-500 font-semibold">{{ sug.kodePack }}</span><span class="text-blue-900 font-black">{{ sug.subKode }}</span>
+                        <span v-if="!sug.kodePack && !sug.subKode">{{ sug.codePack }}</span>
+                      </span>
+                      <span
+                        v-if="sug.status"
+                        :class="['px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase border', getStatusBadgeClass(sug.status)]"
+                      >
+                        {{ sug.status }}
+                      </span>
+                    </div>
+                    <div class="text-[9.5px] text-slate-600 mt-0.5">
+                      Lot: {{ sug.lot || '-' }} | {{ sug.spec }}
+                    </div>
+                    <div
+                      v-if="isProblemStatus(sug.status)"
+                      :class="['text-[9.5px] font-bold mt-0.5', isRejectStatus(sug.status) ? 'text-red-700' : 'text-amber-800']"
+                    >
+                      {{ getStatusNoticeText(sug.status, sug.keterangan) }}
+                    </div>
                   </div>
-                  <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-mono">
+                  <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-mono shrink-0">
                     {{ sug.spk || 'SPK -' }}
                   </span>
+                </div>
+              </div>
+
+              <!-- Candidate Disambiguation List (saat >1 roll cocok) -->
+              <div
+                v-if="lookupCandidates.length > 0"
+                class="bg-white border-2 border-amber-400 rounded-lg overflow-hidden divide-y divide-slate-100 max-h-64 overflow-y-auto"
+              >
+                <div class="px-2.5 py-1.5 bg-amber-50 text-[10px] font-bold text-amber-950 flex justify-between items-center gap-2">
+                  <span>
+                    Ditemukan {{ lookupCandidatesTotal }} roll cocok untuk "{{ form.codePack.trim().toUpperCase() }}" — pilih roll yang dimaksud:
+                  </span>
+                  <button type="button" @click="lookupCandidates = []" class="text-amber-800 hover:text-amber-950 shrink-0 cursor-pointer">Tutup</button>
+                </div>
+                <div
+                  v-for="cand in lookupCandidates"
+                  :key="cand.id"
+                  @click="selectCandidate(cand)"
+                  :class="[
+                    'p-2.5 cursor-pointer flex items-start justify-between gap-2 transition-colors border-l-4',
+                    getCandidateRowClass(cand.status)
+                  ]"
+                >
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9.5px] font-bold uppercase tracking-wide">
+                        {{ cand.mesin || 'TANPA MESIN' }}
+                      </span>
+                      <span class="font-mono font-bold text-slate-900 text-[11px]">
+                        <span class="text-slate-500 font-semibold">{{ cand.kodePack }}</span><span class="text-blue-900 font-black">{{ cand.subKode }}</span>
+                        <span v-if="!cand.kodePack && !cand.subKode">{{ cand.codePack }}</span>
+                      </span>
+                      <span
+                        v-if="cand.status"
+                        :class="['px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase border', getStatusBadgeClass(cand.status)]"
+                      >
+                        {{ cand.status }}
+                      </span>
+                    </div>
+                    <div class="text-[10px] text-slate-600 mt-0.5">
+                      Lot: <strong class="font-mono">{{ cand.lot || '-' }}</strong> | {{ cand.spec }}<span v-if="cand.netto"> | {{ cand.netto }} kg</span>
+                    </div>
+                    <div
+                      v-if="isProblemStatus(cand.status)"
+                      :class="['text-[9.5px] font-bold mt-0.5', isRejectStatus(cand.status) ? 'text-red-700' : 'text-amber-800']"
+                    >
+                      {{ getStatusNoticeText(cand.status, cand.keterangan) }}
+                    </div>
+                  </div>
+                  <div class="text-right shrink-0">
+                    <div class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-mono">
+                      {{ cand.spk || 'SPK -' }}
+                    </div>
+                    <div class="text-[9.5px] font-bold text-blue-700 mt-1">Pilih roll</div>
+                  </div>
                 </div>
               </div>
 
@@ -115,18 +218,22 @@
               <div
                 v-if="lookupBanner"
                 :class="[
-                  'mt-2 p-2 rounded-lg text-[10.5px] font-medium flex items-center justify-between gap-2 border animate-fade-in',
-                  lookupBanner.type === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-amber-50 border-amber-300 text-amber-900'
+                  'mt-1 p-2 rounded-lg text-[10.5px] font-semibold flex items-start justify-between gap-2 border',
+                  lookupBanner.type === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' :
+                  lookupBanner.type === 'danger' ? 'bg-red-50 border-red-400 text-red-900' :
+                  'bg-amber-50 border-amber-300 text-amber-900'
                 ]"
               >
-                <div class="flex items-center gap-1.5 truncate">
-                  <span>{{ lookupBanner.type === 'success' ? '✅' : 'ℹ️' }}</span>
-                  <span class="truncate">{{ lookupBanner.message }}</span>
+                <div class="min-w-0">
+                  <div>{{ lookupBanner.message }}</div>
+                  <div v-if="lookupBanner.detail" class="text-[9.5px] font-normal mt-0.5 opacity-90">
+                    {{ lookupBanner.detail }}
+                  </div>
                 </div>
                 <button
                   type="button"
                   @click="lookupBanner = null"
-                  class="text-slate-400 hover:text-slate-700 font-bold shrink-0"
+                  class="text-slate-500 hover:text-slate-800 font-bold shrink-0 cursor-pointer"
                 >
                   ✕
                 </button>
@@ -460,18 +567,24 @@
 </template>
 
 <script setup>
-import { ref, reactive, watch } from 'vue';
+import { ref, reactive, computed, watch } from 'vue';
 import {
   useLabelExportStore,
   formatJenisDisplay,
   formatExportType,
   calculateExportNetto,
-  calculateExportCore
+  calculateExportCore,
+  getExpectedPrefixForMesin
 } from '@/stores/labelExportStore';
+import { useConfigStore } from '@/stores/configStore';
 import LabelExportBarcode from './LabelExportBarcode.vue';
 import trivestaLogoUrl from '@/assets/trivesta-logo.png';
 
+const MESIN_FILTER_STORAGE_KEY = 'mlabel_export_lookup_mesin';
+const DEFAULT_MESIN_OPTIONS = ['SLITTING', 'REWIND', 'BLOWN', 'CASTING', 'METALIZE', 'SML'];
+
 const store = useLabelExportStore();
+const configStore = useConfigStore();
 
 const isSearching = ref(false);
 const isSubmitting = ref(false);
@@ -479,6 +592,82 @@ const lookupBanner = ref(null);
 const lookupResult = ref(null);
 const showSuggestions = ref(false);
 const suggestions = ref([]);
+const lookupCandidates = ref([]);
+const lookupCandidatesTotal = ref(0);
+
+const getSavedMesinFilter = () => {
+  try {
+    return localStorage.getItem(MESIN_FILTER_STORAGE_KEY) || 'ALL';
+  } catch {
+    return 'ALL';
+  }
+};
+
+const selectedMesinFilter = ref(getSavedMesinFilter());
+
+const mesinFilterOptions = computed(() => {
+  const options = [{ value: 'ALL', label: 'Semua Mesin' }];
+  const seen = new Set();
+  const list = configStore.mesinList || [];
+
+  const addOption = (name, praKodePack = '') => {
+    const cleanName = String(name || '').trim().toUpperCase();
+    if (!cleanName || seen.has(cleanName)) return;
+    seen.add(cleanName);
+    const resolvedPrefix = praKodePack || getExpectedPrefixForMesin(cleanName, list);
+    let hint = '';
+    if (cleanName === 'BLOWN') {
+      hint = '';
+    } else if (resolvedPrefix) {
+      hint = ` (${resolvedPrefix}3B...)`;
+    } else {
+      hint = ' (3B...)';
+    }
+    options.push({ value: cleanName, label: `${cleanName}${hint}` });
+  };
+
+  for (const m of list) {
+    if (m && m.active !== false) addOption(m.nama, m.praKodePack);
+  }
+  for (const name of DEFAULT_MESIN_OPTIONS) {
+    addOption(name);
+  }
+  return options;
+});
+
+const isRejectStatus = (status) => String(status || '').trim().toUpperCase() === 'REJECT';
+const isHoldStatus = (status) => String(status || '').trim().toUpperCase() === 'HOLD';
+const isProblemStatus = (status) => isHoldStatus(status) || isRejectStatus(status);
+
+const getStatusBadgeClass = (status) => {
+  const s = String(status || '').trim().toUpperCase();
+  if (s === 'PASS' || s === 'OK') return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+  if (s === 'HOLD') return 'bg-amber-100 text-amber-900 border-amber-400';
+  if (s === 'REJECT') return 'bg-red-100 text-red-800 border-red-400';
+  return 'bg-slate-100 text-slate-700 border-slate-300';
+};
+
+const getCandidateRowClass = (status) => {
+  if (isRejectStatus(status)) return 'bg-red-50/70 hover:bg-red-100/70 border-l-red-600';
+  if (isHoldStatus(status)) return 'bg-amber-50/70 hover:bg-amber-100/70 border-l-amber-500';
+  return 'bg-white hover:bg-blue-50 border-l-transparent';
+};
+
+const getStatusNoticeText = (status, keterangan = '') => {
+  const s = String(status || '').trim().toUpperCase();
+  const ket = String(keterangan || '').trim();
+  if (s === 'REJECT') {
+    return ket
+      ? `PERINGATAN: Roll berstatus REJECT (${ket}). Pastikan sebelum digunakan.`
+      : 'PERINGATAN: Roll berstatus REJECT. Pastikan sebelum digunakan.';
+  }
+  if (s === 'HOLD') {
+    return ket
+      ? `Perhatian: Roll berstatus HOLD (${ket}). Cek kondisi roll sebelum cetak ekspor.`
+      : 'Perhatian: Roll berstatus HOLD. Cek kondisi roll sebelum cetak ekspor.';
+  }
+  return '';
+};
 
 const getInitialCleanForm = () => ({
   id: null,
@@ -528,13 +717,44 @@ const recalculateFields = () => {
   }
 };
 
+const clearCodePackLookup = () => {
+  form.codePack = '';
+  lookupResult.value = null;
+  lookupBanner.value = null;
+  suggestions.value = [];
+  showSuggestions.value = false;
+  lookupCandidates.value = [];
+  lookupCandidatesTotal.value = 0;
+};
+
+const handleMesinFilterChange = () => {
+  try {
+    localStorage.setItem(MESIN_FILTER_STORAGE_KEY, selectedMesinFilter.value);
+  } catch {
+    // Abaikan jika storage tidak tersedia
+  }
+  lookupCandidates.value = [];
+  lookupCandidatesTotal.value = 0;
+  lookupBanner.value = null;
+  if (form.codePack && form.codePack.trim().length >= 2) {
+    handleCodePackInput();
+  } else {
+    suggestions.value = [];
+    showSuggestions.value = false;
+  }
+};
+
 // Saat mengetik Code Pack, auto-search suggestion dengan debounce hemat performa
 let debounceTimer = null;
 const handleCodePackInput = () => {
   if (debounceTimer) clearTimeout(debounceTimer);
+  lookupCandidates.value = [];
+  lookupCandidatesTotal.value = 0;
   debounceTimer = setTimeout(async () => {
-    if (form.codePack && form.codePack.length >= 3) {
-      suggestions.value = await store.getStandardLabelSuggestions(form.codePack);
+    if (form.codePack && form.codePack.trim().length >= 2) {
+      suggestions.value = await store.getStandardLabelSuggestions(form.codePack, {
+        mesin: selectedMesinFilter.value
+      });
       showSuggestions.value = suggestions.value.length > 0;
     } else {
       suggestions.value = [];
@@ -543,45 +763,110 @@ const handleCodePackInput = () => {
   }, 200);
 };
 
-const selectSuggestion = async (sug) => {
-  form.codePack = sug.codePack;
+const applyLookupResult = (res) => {
+  lookupResult.value = res;
+  lookupCandidates.value = [];
+  lookupCandidatesTotal.value = 0;
   showSuggestions.value = false;
-  await triggerManualLookup();
+
+  form.codePack = res.sourceCodePack || res.codePack || form.codePack;
+  form.jenis = res.jenis || 'VMCPP';
+  form.jenisDisplay = res.jenisDisplay || formatJenisDisplay(res.jenis);
+  form.kodeFormula = res.kodeFormula || '';
+  form.thickness = res.thickness || '';
+  form.width = res.width || '';
+  form.length = res.length || '';
+  form.treatment = res.treatment || 'INSIDE';
+  form.type = res.type || formatExportType(res.kodeFormula, res.thickness);
+  form.netto = res.netto || calculateExportNetto(res.thickness, res.width, res.length, res.jenis);
+  form.diameterCore = Number(res.diameterCore) || 3;
+  form.core = res.core || calculateExportCore(res.width, form.diameterCore);
+  form.join = res.join !== undefined ? String(res.join) : '0';
+  // Nomor OK sengaja dikosongkan saat tarik data agar diisi manual oleh user
+  form.nomorOk = '';
+
+  const mesinLabel = res.sourceMesin || 'MESIN TIDAK TERCATAT';
+  const baseInfo = `${mesinLabel} · ${res.sourceCodePack || res.codePack} (Lot: ${res.sourceLot || '-'}, SPK: ${res.spk || '-'})`;
+
+  if (isRejectStatus(res.sourceStatus)) {
+    lookupBanner.value = {
+      type: 'danger',
+      message: `PERINGATAN: Roll yang ditarik berstatus REJECT — ${baseInfo}`,
+      detail: getStatusNoticeText(res.sourceStatus, res.sourceKeterangan)
+    };
+  } else if (isHoldStatus(res.sourceStatus)) {
+    lookupBanner.value = {
+      type: 'warning',
+      message: `Perhatian: Roll yang ditarik berstatus HOLD — ${baseInfo}`,
+      detail: getStatusNoticeText(res.sourceStatus, res.sourceKeterangan)
+    };
+  } else {
+    lookupBanner.value = {
+      type: 'success',
+      message: `Data ditarik dari ${baseInfo}`,
+      detail: res.sourceStatus ? `Status asal: ${res.sourceStatus}` : ''
+    };
+  }
 };
 
-// Tarik data dari label biasa
+const selectSuggestion = async (sug) => {
+  showSuggestions.value = false;
+  isSearching.value = true;
+  lookupBanner.value = null;
+  try {
+    const res = await store.lookupStandardLabelById(sug.id);
+    if (res) {
+      applyLookupResult(res);
+    } else {
+      lookupBanner.value = {
+        type: 'warning',
+        message: `Data roll "${sug.codePack}" tidak lagi ditemukan di Label Biasa.`
+      };
+    }
+  } catch (err) {
+    lookupBanner.value = {
+      type: 'warning',
+      message: 'Gagal mengambil data label: ' + err.message
+    };
+  } finally {
+    isSearching.value = false;
+  }
+};
+
+const selectCandidate = async (cand) => {
+  await selectSuggestion(cand);
+};
+
+// Tarik data dari label biasa dengan filter mesin & deteksi multi-kandidat
 const triggerManualLookup = async () => {
   if (!form.codePack) return;
   isSearching.value = true;
   lookupBanner.value = null;
+  showSuggestions.value = false;
+  lookupCandidates.value = [];
+  lookupCandidatesTotal.value = 0;
 
   try {
-    const res = await store.lookupStandardLabel(form.codePack);
-    if (res) {
-      lookupResult.value = res;
-      // Copy data ke form tapi jangan kunci (tetap bisa diedit bebas)
-      form.jenis = res.jenis || 'VMCPP';
-      form.jenisDisplay = res.jenisDisplay || formatJenisDisplay(res.jenis);
-      form.kodeFormula = res.kodeFormula || '';
-      form.thickness = res.thickness || '';
-      form.width = res.width || '';
-      form.length = res.length || '';
-      form.treatment = res.treatment || 'INSIDE';
-      form.type = res.type || formatExportType(res.kodeFormula, res.thickness);
-      form.netto = res.netto || calculateExportNetto(res.thickness, res.width, res.length, res.jenis);
-      form.diameterCore = Number(res.diameterCore) || 3;
-      form.core = res.core || calculateExportCore(res.width, form.diameterCore);
-      form.join = res.join !== undefined ? String(res.join) : '0';
-      // Nomor OK sengaja dikosongkan saat tarik data agar diisi manual oleh user
-      form.nomorOk = '';
-      lookupBanner.value = {
-        type: 'success',
-        message: `Data ditemukan dari Label Biasa (Lot: ${res.sourceLot || '-'}, SPK: ${res.spk || '-'}). Format berhasil disesuaikan!`
-      };
-    } else {
+    const result = await store.searchStandardLabelCandidates(form.codePack, {
+      mesin: selectedMesinFilter.value
+    });
+    if (result.status === 'found' && result.item) {
+      applyLookupResult(result.item);
+    } else if (result.status === 'multiple') {
+      lookupCandidates.value = result.candidates;
+      lookupCandidatesTotal.value = result.totalMatches || result.candidates.length;
       lookupBanner.value = {
         type: 'warning',
-        message: `Code Pack "${form.codePack}" tidak ditemukan di Label Biasa. Anda dapat mengisinya secara manual.`
+        message: `Ditemukan ${lookupCandidatesTotal.value} roll yang cocok. Pilih roll dari daftar di atas.`,
+        detail: selectedMesinFilter.value === 'ALL'
+          ? 'Tip: pilih Mesin Asal terlebih dahulu agar langsung menyaring mesin yang benar.'
+          : ''
+      };
+    } else {
+      const mesinText = selectedMesinFilter.value === 'ALL' ? 'semua mesin' : `mesin ${selectedMesinFilter.value}`;
+      lookupBanner.value = {
+        type: 'warning',
+        message: `Code Pack "${form.codePack}" tidak ditemukan pada ${mesinText}. Anda dapat mengganti filter Mesin Asal atau mengisi manual.`
       };
     }
   } catch (err) {
@@ -597,11 +882,22 @@ const triggerManualLookup = async () => {
 // Inisialisasi saat modal dibuka (mode Edit vs Create)
 watch(
   () => store.isModalOpen,
-  (open) => {
+  async (open) => {
     if (open) {
       lookupBanner.value = null;
       lookupResult.value = null;
       showSuggestions.value = false;
+      suggestions.value = [];
+      lookupCandidates.value = [];
+      lookupCandidatesTotal.value = 0;
+
+      if (!configStore.mesinList || configStore.mesinList.length === 0) {
+        try {
+          await configStore.loadConfig();
+        } catch {
+          // Gunakan daftar fallback DEFAULT_MESIN_OPTIONS jika config gagal dimuat
+        }
+      }
 
       if (store.editingItem) {
         // Edit mode
